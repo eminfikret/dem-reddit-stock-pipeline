@@ -4,6 +4,16 @@ networks:
   dem-net:
     driver: bridge
 
+services:
+  spark:
+    extends:
+      file: infra/spark/docker-compose.yml
+      service: spark
+    volumes:
+      - ../../dem_reddit_stock_pipeline:/home/jovyan/work/src
+      - ../../data:/home/jovyan/work/data
+      - ../../notebooks:/home/jovyan/work/notebooks
+
 include:
   - infra/kafka/docker-compose.yml
   - infra/minio/docker-compose.yml

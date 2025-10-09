@@ -1,0 +1,17 @@
+name: spark
+
+services:
+  spark:
+    container_name: spark
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8888:8888"
+      - "4040-4050:4040-4050"
+    command: >
+      start.sh jupyter lab 
+      --NotebookApp.token='' 
+      --NotebookApp.disable_check_xsrf=true 
+      --NotebookApp.allow_origin='*' 
+      --NotebookApp.ip='0.0.0.0'

@@ -11,4 +11,6 @@ ruff
 scikit-learn
 tqdm
 typer
+minio
+dvc[s3]
 -e .

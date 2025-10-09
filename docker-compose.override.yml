@@ -1,0 +1,172 @@
+name: dem-reddit-stock-pipeline
+
+volumes:
+  redpanda_data:
+  minio_data:
+  mlflow_data:
+
+services:
+  postgres:
+    environment:
+      POSTGRES_DB: airflow_db
+
+  scheduler:
+    volumes:
+        - ./src:/usr/local/airflow/src:z
+        - ./data:/usr/local/airflow/data:z
+        - ./notebooks:/usr/local/airflow/notebooks:z
+    environment:
+      PYTHONPATH: /usr/local/airflow
+
+  dag-processor:
+    volumes:
+        - ./src:/usr/local/airflow/src:z
+        - ./data:/usr/local/airflow/data:z
+        - ./notebooks:/usr/local/airflow/notebooks:z
+    environment:
+      PYTHONPATH: /usr/local/airflow
+  
+  api-server:
+    volumes:
+        - ./src:/usr/local/airflow/src:z
+        - ./data:/usr/local/airflow/data:z
+        - ./notebooks:/usr/local/airflow/notebooks:z
+    environment:
+      PYTHONPATH: /usr/local/airflow
+
+  triggerer:
+    volumes:
+        - ./src:/usr/local/airflow/src:z
+        - ./data:/usr/local/airflow/data:z
+        - ./notebooks:/usr/local/airflow/notebooks:z
+    environment:
+      PYTHONPATH: /usr/local/airflow
+
+  mlflow-db:
+    image: docker.io/postgres:12.6
+    restart: unless-stopped
+    networks:
+      - airflow
+    ports:
+       - "5433:5432"
+    volumes:
+      - mlflow_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: mlflow_db
+
+  redpanda-0:
+    command:
+      - redpanda
+      - start
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      # Address the broker advertises to clients that connect to the Kafka API.
+      # Use the internal addresses to connect to the Redpanda brokers'
+      # from inside the same Docker network.
+      # Use the external addresses to connect to the Redpanda brokers'
+      # from outside the Docker network.
+      - --advertise-kafka-addr internal://redpanda-0:9092,external://localhost:19092
+      - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
+      # Address the broker advertises to clients that connect to the HTTP Proxy.
+      - --advertise-pandaproxy-addr internal://redpanda-0:8082,external://localhost:18082
+      - --schema-registry-addr internal://0.0.0.0:8081,external://0.0.0.0:18081
+      # Redpanda brokers use the RPC API to communicate with each other internally.
+      - --rpc-addr redpanda-0:33145
+      - --advertise-rpc-addr redpanda-0:33145
+      # Mode dev-container uses well-known configuration properties for development in containers.
+      - --mode dev-container
+      # Tells Seastar (the framework Redpanda uses under the hood) to use 1 core on the system.
+      - --smp 1
+      - --default-log-level=info
+    image: docker.redpanda.com/redpandadata/redpanda:v25.1.1
+    networks:
+      - airflow
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    ports:
+      - 18081:18081
+      - 18082:18082
+      - 19092:19092
+      - 19644:9644
+    
+  redpanda-console:
+    networks:
+      - airflow
+    image: docker.redpanda.com/redpandadata/console:v3.0.0
+    entrypoint: /bin/sh
+    command: -c 'echo "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; /app/console'
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers: ["redpanda-0:9092"]
+        schemaRegistry:
+          enabled: true
+          urls: ["http://redpanda-0:8081"]
+        redpanda:
+          adminApi:
+            enabled: true
+            urls: ["http://redpanda-0:9644"]
+        kafkaConnect:
+          enabled: true
+          clusters:
+            - name: local-connect
+              url: http://kafka-connect:8083
+              tls:
+                enabled: false
+    ports:
+      - "8085:8080"
+    depends_on:
+      - redpanda-0
+    
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    networks:
+      - airflow
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000" 
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  spark-jupyter:
+    image: jupyter/pyspark-notebook:latest
+    networks:
+      - airflow
+    ports:
+      - "8888:8888"
+      - "4040:4040"
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+    volumes:
+      - ./data:/home/jovyan/work/data
+      - ./notebooks:/home/jovyan/work/notebooks
+  
+  mlflow:
+      # Use the official image with the 'latest' tag for automatic updates
+      image: ghcr.io/mlflow/mlflow:latest 
+      networks:
+      - airflow
+      environment:
+        # Credentials for MinIO Artifact Store
+        MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+        AWS_ACCESS_KEY_ID: minioadmin
+        AWS_SECRET_ACCESS_KEY: minioadmin
+        # MLFLOW_UI_BIND_ADDRESS helps ensure the UI binds correctly (optional, but good practice)
+        MLFLOW_UI_BIND_ADDRESS: 0.0.0.0 
+      ports:
+        - "5000:5000"
+      # Clean command to start the server, explicitly setting the host to 0.0.0.0
+      command: >
+        sh -c "
+          pip install psycopg2-binary &&
+          exec mlflow server --backend-store-uri postgresql+psycopg2://postgres:postgres@mlflow-db:5432/mlflow_db --artifacts-destination s3://dem-reddit-stock-pipeline/mlflow-artifacts --host 0.0.0.0 --port 5000 --allowed-hosts '*' --cors-allowed-origins '*'
+        "
+      depends_on:
+        - mlflow-db
+        - minio

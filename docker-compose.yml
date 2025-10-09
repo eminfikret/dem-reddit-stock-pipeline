@@ -5,15 +5,54 @@ networks:
     driver: bridge
 
 services:
+  postgres:
+      extends:
+        file: infra/database/docker-compose.yml
+        service: postgres
+      networks:
+        - dem-net
+
+  kafka:
+      extends:
+        file: infra/kafka/docker-compose.yml
+        service: redpanda-0
+      networks:
+        - dem-net
+
+  minio:
+      extends:
+        file: infra/minio/docker-compose.yml
+        service: minio
+      networks:
+        - dem-net
+      environment:
+        MINIO_ROOT_USER: minioadmin
+        MINIO_ROOT_PASSWORD: minioadmin
+
   spark:
     extends:
       file: infra/spark/docker-compose.yml
       service: spark
+    networks:
+      - dem-net
     volumes:
-      - ../../dem_reddit_stock_pipeline:/home/jovyan/work/src
-      - ../../data:/home/jovyan/work/data
-      - ../../notebooks:/home/jovyan/work/notebooks
+      - .dem_reddit_stock_pipeline:/home/jovyan/work/src
+      - .data:/home/jovyan/work/data
+      - .notebooks:/home/jovyan/work/notebooks
 
-include:
-  - infra/kafka/docker-compose.yml
-  - infra/minio/docker-compose.yml
+  mlflow:
+    extends:
+      file: infra/mlflow/docker-compose.yml
+      service: mlflow
+    depends_on:
+      - postgres
+      - minio
+    networks:
+      - dem-net
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      BACKEND_STORE_URI: postgresql://postgresql:postgresql@postgres:5432/dem_reddit_stock_db
+      ARTIFACT_ROOT: s3://dem_reddit_stock/mlflow
+    volumes: []

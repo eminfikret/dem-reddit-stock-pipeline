@@ -6,3 +6,4 @@ networks:
 
 include:
   - infra/kafka/docker-compose.yml
+  - infra/minio/docker-compose.yml

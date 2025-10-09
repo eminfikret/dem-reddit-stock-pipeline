@@ -1,0 +1,8 @@
+name: dem-pipeline
+
+networks:
+  dem-net:
+    driver: bridge
+
+include:
+  - infra/kafka/docker-compose.yml

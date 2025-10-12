@@ -143,9 +143,15 @@ services:
       - "4040:4040"
     environment:
       - JUPYTER_ENABLE_LAB=yes
+    command: >
+      bash -c "
+        pip install --no-cache-dir -r /home/jovyan/work/requirements.txt &&
+        start-notebook.sh --NotebookApp.token=''
+      "
     volumes:
       - ./data:/home/jovyan/work/data
       - ./notebooks:/home/jovyan/work/notebooks
+      - ./requirements.spark.txt:/home/jovyan/work/requirements.txt
   
   mlflow:
       # Use the official image with the 'latest' tag for automatic updates

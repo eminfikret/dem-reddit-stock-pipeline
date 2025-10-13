@@ -12,35 +12,35 @@ services:
 
   scheduler:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
 
   dag-processor:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
   
   api-server:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
 
   triggerer:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
 
   mlflow-db:
     image: docker.io/postgres:12.6

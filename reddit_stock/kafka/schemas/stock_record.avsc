@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "namespace": "com.group7.stock",
+  "name": "StockRecord",
+  "fields": [
+    {"name": "symbol", "type": "string"},
+    {"name": "date", "type": "string"},
+    {"name": "open", "type": "float"},
+    {"name": "close", "type": "float"},
+    {"name": "high", "type": "float"},
+    {"name": "low", "type": "float"},
+    {"name": "volume", "type": "long"}
+  ]
+}

@@ -1,7 +1,11 @@
-from datetime import datetime
-from airflow.sdk import dag, task
+import pandas as pd
+
+from datetime import date, datetime, timedelta
+from airflow.sdk import dag, task, task_group
 
 from reddit_stock.s3.minio.minio_client import MinioClient 
+from reddit_stock.kafka.stock_avro_consumer import StockAvroConsumer
+from reddit_stock.kafka.stock_avro_producer import StockAvroProducer
 
 @dag(
     dag_id="reddit_stock",
@@ -26,6 +30,78 @@ def reddit_stock_dag():
         s3_client.ensure_bucket(bucket_name)
         print(f"Bucket: {bucket_name}")
 
+    @task_group(group_id="stock_ingestion")
+    def stock_ingestion_group():
+        path="raw/stock/metadata/last_ingested.txt"
+
+        @task
+        def get_last_stock_date() -> date:
+            fallback_days=30
+
+            data = s3_client.get_object(path)
+            if not data:
+                fallback = date.today() - timedelta(days=fallback_days)
+                print(f"No metadata file found. Using fallback start date: {fallback}")
+                return fallback
+            try:
+                content = data.decode("utf-8").strip()
+                return date.fromisoformat(content)
+            except Exception as e:
+                print(f"Could not parse metadata ({e}). Using fallback.")
+                return date.today() - timedelta(days=fallback_days)
+
+        @task
+        def run_stock_producer(start_date: date) -> date:
+            with StockAvroProducer() as producer:
+                symbol="NVDA"
+                latest_date = producer.run(symbol=symbol, start_date=start_date)
+            return latest_date
+
+        @task
+        def put_stock_metadata(latest_date: date):
+            s3_client.put_object(
+                path,
+                latest_date.strftime("%Y-%m-%d").encode("utf-8"),
+                content_type="text/plain",
+            )
+            print(f"Updated last ingested date to {latest_date}")
+
+        @task
+        def run_consume_stock_avro() -> pd.DataFrame:
+            with StockAvroConsumer() as consumer:
+                df = consumer.consume()
+            return df
+        
+        @task
+        def save_stock_raw_to_minio(df: pd.DataFrame):
+            if df is None or df.empty:
+                print("No data to save.")
+                return
+
+            df["date"] = pd.to_datetime(df["date"])
+
+            for d in sorted(df["date"].dt.date.unique()):
+                df_day = df[df["date"].dt.date == d]
+                object_path = f"raw/stock/data/date={d}/stock_raw.csv"
+                csv_bytes = df_day.to_csv(index=False).encode("utf-8")
+
+                s3_client.put_object(
+                    object_path,
+                    csv_bytes,
+                )
+                print(f"Saved {len(df_day)} rows to {object_path}")
+
+
+        last_stock_date = get_last_stock_date()
+        updated_stock_date = run_stock_producer(last_stock_date)
+        stock_df = run_consume_stock_avro()
+
+        last_stock_date >> \
+        updated_stock_date >> \
+        put_stock_metadata(updated_stock_date) >> \
+        stock_df >> \
+        save_stock_raw_to_minio(stock_df)
+
     @task()
     def end_pipeline() -> None:
         print(f"Reddit-Stock pipeline finished successfully!")
@@ -33,6 +109,7 @@ def reddit_stock_dag():
     
     start_pipeline() >> \
     ensure_bucket() >> \
+    [stock_ingestion_group()] >> \
     end_pipeline()
         
         

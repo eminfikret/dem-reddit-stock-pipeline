@@ -1,11 +1,14 @@
 import pandas as pd
 
 from datetime import date, datetime, timedelta
+
 from airflow.sdk import dag, task, task_group
 
 from reddit_stock.s3.minio.minio_client import MinioClient 
+
 from reddit_stock.kafka.stock_avro_consumer import StockAvroConsumer
 from reddit_stock.kafka.stock_avro_producer import StockAvroProducer
+
 
 @dag(
     dag_id="reddit_stock",
@@ -21,6 +24,8 @@ def reddit_stock_dag():
     s3_client = MinioClient()
     bucket_name = "dem-reddit-stock-pipeline"
 
+    tickers = ["NVDA", "TSLA"]
+
     @task()
     def start_pipeline() -> None:
         print(f"Reddit-Stock pipeline has started!")
@@ -32,13 +37,13 @@ def reddit_stock_dag():
 
     @task_group(group_id="stock_ingestion")
     def stock_ingestion_group():
-        path="raw/stock/metadata/last_ingested.txt"
+        stock_metadata_path="raw/stock/metadata/last_ingested.txt"
 
         @task
         def get_last_stock_date() -> date:
             fallback_days=30
 
-            data = s3_client.get_object(path)
+            data = s3_client.get_object(stock_metadata_path)
             if not data:
                 fallback = date.today() - timedelta(days=fallback_days)
                 print(f"No metadata file found. Using fallback start date: {fallback}")
@@ -53,14 +58,13 @@ def reddit_stock_dag():
         @task
         def run_stock_producer(start_date: date) -> date:
             with StockAvroProducer() as producer:
-                symbol="NVDA"
-                latest_date = producer.run(symbol=symbol, start_date=start_date)
+                latest_date = producer.run(tickers=tickers, start_date=start_date)
             return latest_date
 
         @task
         def put_stock_metadata(latest_date: date):
             s3_client.put_object(
-                path,
+                stock_metadata_path,
                 latest_date.strftime("%Y-%m-%d").encode("utf-8"),
                 content_type="text/plain",
             )
@@ -80,16 +84,15 @@ def reddit_stock_dag():
 
             df["date"] = pd.to_datetime(df["date"])
 
-            for d in sorted(df["date"].dt.date.unique()):
-                df_day = df[df["date"].dt.date == d]
-                object_path = f"raw/stock/data/date={d}/stock_raw.csv"
+            for (ticker, d), df_day in df.groupby(["ticker", df["date"].dt.date]):
+                object_path = f"raw/stock/data/ticker={ticker}/date={d}/stock_raw.csv"
                 csv_bytes = df_day.to_csv(index=False).encode("utf-8")
 
                 s3_client.put_object(
                     object_path,
                     csv_bytes,
                 )
-                print(f"Saved {len(df_day)} rows to {object_path}")
+                print(f"[{ticker}] Saved {len(df_day)} rows to {object_path}")
 
 
         last_stock_date = get_last_stock_date()

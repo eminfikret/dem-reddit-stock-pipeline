@@ -26,21 +26,21 @@ class EODHDConnector:
         self.base_url = base_url
         self.schema_registry_url = schema_registry_url
 
-    def _build_url(self, symbol: str, start_date: date, end_date: date) -> str:
+    def _build_url(self, ticker: str, start_date: date, end_date: date) -> str:
         return (
-            f"https://eodhd.com/api/eod/{symbol}"
+            f"https://eodhd.com/api/eod/{ticker}"
             f"?from={start_date:%Y-%m-%d}"
             f"&to={end_date:%Y-%m-%d}"
             f"&api_token=${{env:EODHD_API_TOKEN}}&fmt=json"
         )
 
-    def _build_payload(self, symbol: str, start_date: date, end_date: date) -> dict:
-        topic = f"stocks_raw_{symbol.lower()}"
+    def _build_payload(self, ticker: str, start_date: date, end_date: date) -> dict:
+        topic = f"stocks_raw_{ticker.lower()}"
         return {
             "config": {
                 "connector.class": "com.redpanda.connect.http.HttpSourceConnector",
                 "tasks.max": "1",
-                "http.api.url": self._build_url(symbol, start_date, end_date),
+                "http.api.url": self._build_url(ticker, start_date, end_date),
                 "kafka.topic": topic,
                 "poll.interval.ms": str(24 * 60 * 60 * 1000),
                 "value.converter": "io.confluent.connect.avro.AvroConverter",
@@ -52,20 +52,20 @@ class EODHDConnector:
             }
         }
     
-    def exists(self, symbol: str) -> bool:
-        name = f"eodhd-{symbol.lower()}-connector"
+    def exists(self, ticker: str) -> bool:
+        name = f"eodhd-{ticker.lower()}-connector"
         resp = requests.get(f"{self.base_url}/{name}")
         return resp.status_code == 200
 
-    def upsert(self, symbol: str, start_date: date, end_date: date) -> dict:
-        name = f"eodhd-{symbol.lower()}-connector"
-        payload = self._build_payload(symbol, start_date, end_date)
+    def upsert(self, ticker: str, start_date: date, end_date: date) -> dict:
+        name = f"eodhd-{ticker.lower()}-connector"
+        payload = self._build_payload(ticker, start_date, end_date)
         resp = requests.put(f"{self.base_url}/{name}/config", json=payload)
         resp.raise_for_status()
 
         return {
             "name": name,
-            "topic": f"stocks_raw_{symbol.lower()}",
+            "topic": f"stocks_raw_{ticker.lower()}",
             "status_code": resp.status_code,
             "response": resp.json() if resp.text else {}
         }

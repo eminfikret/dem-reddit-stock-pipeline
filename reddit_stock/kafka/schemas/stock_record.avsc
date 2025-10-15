@@ -3,7 +3,7 @@
   "namespace": "com.group7.stock",
   "name": "StockRecord",
   "fields": [
-    {"name": "symbol", "type": "string"},
+    {"name": "ticker", "type": "string"},
     {"name": "date", "type": "string"},
     {"name": "open", "type": "float"},
     {"name": "close", "type": "float"},

@@ -44,7 +44,6 @@ class StockAvroProducer:
         try:
             if hasattr(self, "producer"):
                 self.producer.flush()
-                self.producer.close()
         except Exception as e:
             print(f"Warning: failed to close producer cleanly: {e}")
 
@@ -61,44 +60,55 @@ class StockAvroProducer:
         else:
             print(f"Topic exists: {self.topic}")
 
-    def run(self, symbol="NVDA", start_date=None, end_date=None, fallback_days=30):
+    def run(self, tickers, start_date=None, end_date=None, fallback_days=30):
+        if not tickers or not isinstance(tickers, list):
+            raise ValueError("`tickers` must be a non-empty list of tickers.")
+    
         today = date.today()
         start_date = start_date or (today - timedelta(days=fallback_days))
         end_date = end_date or today
 
-        df = yf.download(
-            symbol,
+        print(f"[Producer] Fetching {tickers} | {start_date} → {end_date}")
+
+        data = yf.download(
+            tickers,
             start=start_date + timedelta(days=1),
             end=end_date + timedelta(days=1),
             interval="1d",
+            auto_adjust=True,
             progress=False,
         )
 
-        if df.empty:
-            print("No new rows fetched.")
+        if data is None or data.empty:
+            print("[Producer] No new data fetched.")
             return start_date
 
-        count = 0
-        for ts, row in df.iterrows():
-            record = {
-                "symbol": symbol,
-                "date": ts.strftime("%Y-%m-%d"),
-                "open": float(row["Open"]),
-                "close": float(row["Close"]),
-                "high": float(row["High"]),
-                "low": float(row["Low"]),
-                "volume": int(row["Volume"]),
-            }
-            self.producer.produce(topic=self.topic, key=symbol, value=record)
-            count += 1
+        data.columns = [f"{lvl1}_{lvl0}" for lvl0, lvl1 in data.columns]
+        data.reset_index(inplace=True)
+
+        total = 0
+        latest_date = None
+
+        for _, row in data.iterrows():
+            dt = row["Date"]
+            for ticker in tickers:
+                try:
+                    record = {
+                        "ticker": ticker,
+                        "date": dt.strftime("%Y-%m-%d"),
+                        "open": float(row[f"{ticker}_Open"]),
+                        "close": float(row[f"{ticker}_Close"]),
+                        "high": float(row[f"{ticker}_High"]),
+                        "low": float(row[f"{ticker}_Low"]),
+                        "volume": int(row[f"{ticker}_Volume"]),
+                    }
+                    self.producer.produce(topic=self.topic, key=ticker, value=record)
+                    total += 1
+                    latest_date = dt.date()
+                except KeyError:
+                    continue
 
         self.producer.flush()
-        latest_date = df.index.max().date()
-
-        try:
-            self.producer.close()
-        except Exception as e:
-            print(f"Warning: failed to close producer cleanly: {e}")
-
-        print(f"Published {count} records for {symbol} ({start_date} → {latest_date}) to topic '{self.topic}'.")
+        latest_date = latest_date or start_date
+        print(f"[Producer] Published {total} records for {len(tickers)} ticker(s) up to {latest_date}.")
         return latest_date

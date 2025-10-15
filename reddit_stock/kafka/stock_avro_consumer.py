@@ -63,7 +63,7 @@ class StockAvroConsumer:
             return pd.DataFrame()
 
         df = pd.DataFrame(records)
-        df.drop_duplicates(subset=["symbol", "date"], inplace=True)
+        df.drop_duplicates(subset=["ticker", "date"], inplace=True)
         df["date"] = pd.to_datetime(df["date"])
         df.sort_values("date", inplace=True)
 

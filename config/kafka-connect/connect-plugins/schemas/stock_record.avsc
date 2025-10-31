@@ -1,0 +1,26 @@
+{
+  "type": "record",
+  "name": "StockBatch",
+  "namespace": "com.group7.stock",
+  "fields": [
+    {
+      "name": "records",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "record",
+          "name": "StockRecord",
+          "fields": [
+            { "name": "date", "type": "string" },
+            { "name": "open", "type": "float" },
+            { "name": "high", "type": "float" },
+            { "name": "low",  "type": "float" },
+            { "name": "close", "type": "float" },
+            { "name": "adjusted_close", "type": "float" },
+            { "name": "volume", "type": "long" }
+          ]
+        }
+      }
+    }
+  ]
+}

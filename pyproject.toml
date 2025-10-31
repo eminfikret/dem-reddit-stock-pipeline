@@ -1,0 +1,25 @@
+[build-system]
+requires = ["flit_core >=3.2,<4"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "reddit_stock"
+version = "0.1.0"
+description = "Stock and Reddit sentiment pipeline"
+authors = [
+  { name = "Group 7" },
+]
+
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 99
+src = ["reddit_stock"]
+include = ["pyproject.toml", "reddit_stock/**/*.py"]
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["reddit_stock"]
+force-sort-within-sections = true

@@ -12,35 +12,35 @@ services:
 
   scheduler:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
 
   dag-processor:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
   
   api-server:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
 
   triggerer:
     volumes:
-        - ./src:/usr/local/airflow/src:z
+        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
 
   mlflow-db:
     image: docker.io/postgres:12.6
@@ -119,7 +119,37 @@ services:
       - "8085:8080"
     depends_on:
       - redpanda-0
-    
+  
+  
+  # https://docs.redpanda.com/current/deploy/kafka-connect/deploy-kafka-connect/
+  kafka-connect:
+    image: docker.redpanda.com/redpandadata/connectors:latest
+    hostname: kafka-connect
+    networks:
+      - airflow
+    ports:
+      - "8083:8083"
+    environment:
+      CONNECT_CONFIGURATION: |
+        key.converter=org.apache.kafka.connect.converters.ByteArrayConverter
+        value.converter=org.apache.kafka.connect.converters.ByteArrayConverter
+        key.converter.schema.registry.url=http://redpanda-0:8081
+        value.converter.schema.registry.url=http://redpanda-0:8081
+        group.id=connectors-group
+        offset.storage.topic=_connectors_offsets
+        config.storage.topic=_connectors_configs
+        status.storage.topic=_connectors_status
+        config.storage.replication.factor=-1
+        offset.storage.replication.factor=-1
+        status.storage.replication.factor=-1
+        plugin.discovery=only_scan
+      CONNECT_BOOTSTRAP_SERVERS: redpanda-0:9092
+    volumes:
+      - ./config/kafka-connect/connect-plugins:/opt/kafka/connect-plugins
+      - ./config/kafka-connect/connect-plugins/schemas:/opt/kafka/schemas
+    depends_on:
+      - redpanda-0
+
   minio:
     image: minio/minio:latest
     command: server /data --console-address ":9001"

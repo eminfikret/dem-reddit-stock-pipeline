@@ -1,0 +1,17 @@
+{
+  "type": "record",
+  "name": "RedditPost",
+  "namespace": "reddit.stock",
+  "fields": [
+    {"name": "id", "type": "string"},
+    {"name": "subreddit", "type": "string"},
+    {"name": "title", "type": "string"},
+    {"name": "selftext", "type": ["null", "string"], "default": null},
+    {"name": "created_utc", "type": "long"},
+    {"name": "score", "type": "int"},
+    {"name": "upvote_ratio", "type": ["null", "float"], "default": null},
+    {"name": "num_comments", "type": "int"},
+    {"name": "total_awards_received", "type": ["null", "int"], "default": null},
+    {"name": "url", "type": "string"}
+  ]
+}

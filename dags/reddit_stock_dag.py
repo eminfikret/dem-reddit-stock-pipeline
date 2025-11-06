@@ -14,6 +14,9 @@ from reddit_stock.s3.minio.minio_client import MinioClient
 from reddit_stock.kafka.stock_avro_consumer import StockAvroConsumer
 from reddit_stock.kafka.stock_avro_producer import StockAvroProducer
 
+from reddit_stock.kafka.reddit_avro_producer import RedditAvroProducer
+from reddit_stock.kafka.reddit_avro_consumer import RedditAvroConsumer
+
 
 @dag(
     dag_id="reddit_stock",
@@ -26,29 +29,43 @@ from reddit_stock.kafka.stock_avro_producer import StockAvroProducer
     catchup=False,
 )
 def reddit_stock_dag():
-    s3_client = MinioClient()
-    bucket_name = "dem-reddit-stock-pipeline"
+    stock_bucket_name = "stock-data-raw"
+    reddit_bucket_name = "reddit-data-raw"
+    buckets = [stock_bucket_name, reddit_bucket_name]
+    s3_client = MinioClient(buckets=buckets)
 
     tickers = ["NVDA", "TSLA"]
+    target_subreddits = {
+        "focused": ["NvidiaStock", "NVDA_Stock", "NVIDIA"],
+        "finance": ["wallstreetbets", "WallStreetbetsELITE", "stocks", "StocksAndTrading", "options", "investing", "portfolios", "ValueInvesting"],
+        "tech": ["technology", "technews", "hardware", "MachineLearning", "ArtificialInteligence"] # yea they mispelled intelligence...
+    }
+
+    keywords = ["nvidia", "nvda"]
 
     @task()
     def start_pipeline() -> None:
         print(f"Reddit-Stock pipeline has started!")
 
-    @task(task_id="ensure_bucket")
-    def ensure_bucket():
-        s3_client.ensure_bucket(bucket_name)
-        print(f"Bucket: {bucket_name}")
+    @task(task_id="ensure_stock_raw_bucket")
+    def ensure_stock_raw_bucket():
+        s3_client.ensure_bucket(stock_bucket_name)
+        print(f"Stock bucket created with name: {stock_bucket_name}")
+
+    @task(task_id="ensure_reddit_raw_bucket")
+    def ensure_reddit_raw_bucket():
+        s3_client.ensure_bucket(reddit_bucket_name)
+        print(f"Reddit bucket created with name: {reddit_bucket_name}")
 
     @task_group(group_id="stock_ingestion")
     def stock_ingestion_group():
-        stock_metadata_path="raw/stock/metadata/last_ingested.txt"
+        stock_metadata_path="/metadata/last_ingested.txt"
 
         @task
         def get_last_stock_date() -> date:
             fallback_days=30
 
-            data = s3_client.get_object(stock_metadata_path)
+            data = s3_client.get_object(stock_bucket_name, stock_metadata_path)
             if not data:
                 fallback = date.today() - timedelta(days=fallback_days)
                 print(f"No metadata file found. Using fallback start date: {fallback}")
@@ -69,6 +86,7 @@ def reddit_stock_dag():
         @task
         def put_stock_metadata(latest_date: date):
             s3_client.put_object(
+                stock_bucket_name,
                 stock_metadata_path,
                 latest_date.strftime("%Y-%m-%d").encode("utf-8"),
                 content_type="text/plain",
@@ -90,10 +108,11 @@ def reddit_stock_dag():
             df["date"] = pd.to_datetime(df["date"])
 
             for (ticker, d), df_day in df.groupby(["ticker", df["date"].dt.date]):
-                object_path = f"raw/stock/data/ticker={ticker}/date={d}/stock_raw.csv"
+                object_path = f"{stock_bucket_name}//data/ticker={ticker}/date={d}/stock_raw.csv"
                 csv_bytes = df_day.to_csv(index=False).encode("utf-8")
 
                 s3_client.put_object(
+                    stock_bucket_name,
                     object_path,
                     csv_bytes,
                 )
@@ -121,60 +140,68 @@ def reddit_stock_dag():
     def spark_stock_clean_task(spark: SparkSession, sc: SparkContext) -> None:
         print("[Spark] Starting stock data cleaning and save pipeline (local mode)")
 
-        input_path = "s3a://dem-reddit-stock-pipeline/raw/stock/data/"
-        output_path = "s3a://dem-reddit-stock-pipeline/clean/stock/"
+    @task_group(group_id="reddit_ingestion")
+    def reddit_ingestion_group():
 
-        print(f"[Spark] Attempting to read CSV files from path: {input_path}")
-        
-        df = (
-            spark.read
-            .option("header", True)
-            .option("recursiveFileLookup", "true") 
-            .csv(input_path)
-        )
+        @task
+        def get_last_reddit_date() -> date:
+            fallback_days=30
+            return date.today() - timedelta(days=fallback_days)
 
-        if df.rdd.isEmpty():
-            print("[Spark] No raw data found or path is empty — skipping cleaning.")
-            return
-        
-        print(f"[Spark] Successfully read {df.count()} initial records.")
+        @task
+        def run_reddit_producer(start_date: date) -> date:
+            with RedditAvroProducer() as producer:
+                latest_date = producer.run(target_subreddits, keywords, start_date=date(2025, 11, 2), end_date=date(2025, 11, 2))
+            return latest_date
 
+        @task
+        def run_consume_reddit_avro() -> pd.DataFrame:
+            with RedditAvroConsumer() as consumer:
+                df = consumer.consume()
+                print(df.head())
+            return df
 
-        df_clean = (
-            df.dropna(subset=["ticker", "date", "open", "close"])
-            .withColumn("date", to_date(col("date")))
-            .withColumn("open", col("open").cast(DoubleType()))
-            .withColumn("close", col("close").cast(DoubleType()))
-            .withColumn("high", col("high").cast(DoubleType()))
-            .withColumn("low", col("low").cast(DoubleType()))
-            .withColumn("volume", col("volume").cast(IntegerType()))
-            .dropDuplicates(["ticker", "date"])
-            .orderBy("ticker", "date")
-        )
+        @task
+        def save_reddit_raw_to_minio(df: pd.DataFrame):
+            if df is None or df.empty:
+                print("No data to save.")
+                return
 
-        count = df_clean.count()
-        print(f"[Spark] Cleaned {count} records — saving to {output_path}")
+            df["created_utc"] = pd.to_datetime(df["created_utc"])
 
-        (
-            df_clean.write
-            .mode("overwrite")
-            .partitionBy("ticker", "date")
-            .format("parquet")
-            .save(output_path)
-        )
+            for (subreddit, d), df_day in df.groupby(["subreddit", df["created_utc"].dt.date]):
+                object_path = f"{reddit_bucket_name}/data/{subreddit}/date={d}/reddit_raw.csv"
+                csv_bytes = df_day.to_csv(index=False).encode("utf-8")
 
-        print("[Spark] Cleaning and save completed successfully.")
-        
+                s3_client.put_object(
+                    reddit_bucket_name,
+                    object_path,
+                    csv_bytes,
+                )
+                print(f"[{subreddit}] Saved {len(df_day)} rows to {object_path}")
+
+        updated_reddit_date = get_last_reddit_date()
+        produced_reddit_date = run_reddit_producer(updated_reddit_date)
+        reddit_df = run_consume_reddit_avro()
+
+        produced_reddit_date >> reddit_df >> save_reddit_raw_to_minio(reddit_df)
+
     @task()
     def end_pipeline() -> None:
         print(f"Reddit-Stock pipeline finished successfully!")
 
 
-    start_pipeline() >> \
-    ensure_bucket() >> \
-    stock_ingestion_group() >> \
-    spark_stock_clean_task() >> \
-    end_pipeline()
-            
-        
+    start = start_pipeline()
+    stock_bucket = ensure_stock_raw_bucket()
+    reddit_bucket = ensure_reddit_raw_bucket()
+    stock_group = stock_ingestion_group()
+    reddit_group = reddit_ingestion_group()
+    end = end_pipeline()
+
+    # Run both ingestion processes in parallel
+    start >> [stock_bucket, reddit_bucket]
+    stock_bucket >> stock_group
+    reddit_bucket >> reddit_group
+    [stock_group, reddit_group] >> end
+
 reddit_stock_dag()

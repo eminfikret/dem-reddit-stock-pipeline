@@ -7,6 +7,14 @@
     {"name": "subreddit", "type": "string"},
     {"name": "title", "type": "string"},
     {"name": "selftext", "type": ["null", "string"], "default": null},
+    {
+      "name": "tickers",
+      "type": {
+        "type": "array",
+        "items": "string"
+      },
+      "default": []
+    },
     {"name": "created_utc", "type": "long"},
     {"name": "score", "type": "int"},
     {"name": "upvote_ratio", "type": ["null", "float"], "default": null},

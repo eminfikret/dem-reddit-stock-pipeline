@@ -34,14 +34,16 @@ def reddit_stock_dag():
     buckets = [stock_bucket_name, reddit_bucket_name]
     s3_client = MinioClient(buckets=buckets)
 
-    tickers = ["NVDA", "TSLA"]
+    ticker_keywords = {
+        "NVDA": ["nvidia", "nvda"],
+        "TSLA": ["tesla", "tsla"],
+    }
+
     target_subreddits = {
         "focused": ["NvidiaStock", "NVDA_Stock", "NVIDIA"],
         "finance": ["wallstreetbets", "WallStreetbetsELITE", "stocks", "StocksAndTrading", "options", "investing", "portfolios", "ValueInvesting"],
-        "tech": ["technology", "technews", "hardware", "MachineLearning", "ArtificialInteligence"] # yea they mispelled intelligence...
+        "tech": ["technology", "technews", "hardware", "MachineLearning", "ArtificialInteligence"]
     }
-
-    keywords = ["nvidia", "nvda"]
 
     @task()
     def start_pipeline() -> None:
@@ -80,7 +82,10 @@ def reddit_stock_dag():
         @task
         def run_stock_producer(start_date: date) -> date:
             with StockAvroProducer() as producer:
-                latest_date = producer.run(tickers=tickers, start_date=start_date)
+                latest_date = producer.run(
+                    tickers=list(ticker_keywords.keys()),
+                    start_date=start_date,
+                )
             return latest_date
 
         @task
@@ -108,7 +113,7 @@ def reddit_stock_dag():
             df["date"] = pd.to_datetime(df["date"])
 
             for (ticker, d), df_day in df.groupby(["ticker", df["date"].dt.date]):
-                object_path = f"{stock_bucket_name}//data/ticker={ticker}/date={d}/stock_raw.csv"
+                object_path = f"data/ticker={ticker}/date={d}/stock_raw.csv"
                 csv_bytes = df_day.to_csv(index=False).encode("utf-8")
 
                 s3_client.put_object(
@@ -142,17 +147,45 @@ def reddit_stock_dag():
 
     @task_group(group_id="reddit_ingestion")
     def reddit_ingestion_group():
+        reddit_metadata_path="/metadata/last_ingested.txt"
 
         @task
         def get_last_reddit_date() -> date:
-            fallback_days=30
-            return date.today() - timedelta(days=fallback_days)
+            fallback_days = 30
+
+            data = s3_client.get_object(reddit_bucket_name, reddit_metadata_path)
+            if not data:
+                fallback = date.today() - timedelta(days=fallback_days + 1)
+                print(f"No Reddit metadata found. Using fallback start date: {fallback}")
+                return fallback
+
+            try:
+                content = data.decode("utf-8").strip()
+                return date.fromisoformat(content)
+            except Exception as e:
+                print(f"Could not parse Reddit metadata ({e}). Using fallback.")
+                return fallback
 
         @task
         def run_reddit_producer(start_date: date) -> date:
             with RedditAvroProducer() as producer:
-                latest_date = producer.run(target_subreddits, keywords, start_date=date(2025, 11, 2), end_date=date(2025, 11, 2))
+                latest_date = producer.run(
+                    subreddits=target_subreddits,
+                    ticker_keywords=ticker_keywords,
+                    start_date=start_date,
+                )
             return latest_date
+
+        @task
+        def put_reddit_metadata(latest_date: date):
+            s3_client.put_object(
+                reddit_bucket_name,
+                reddit_metadata_path,
+                latest_date.isoformat().encode("utf-8"),
+                content_type="text/plain",
+            )
+            print(f"Updated Reddit last ingested date to {latest_date}")
+
 
         @task
         def run_consume_reddit_avro() -> pd.DataFrame:
@@ -166,25 +199,36 @@ def reddit_stock_dag():
             if df is None or df.empty:
                 print("No data to save.")
                 return
+            
+            df_exploded = df.explode("tickers")
+            df_exploded = df_exploded.dropna(subset=["tickers"])
+            df_exploded["created_utc"] = pd.to_datetime(df_exploded["created_utc"], utc=True)
 
-            df["created_utc"] = pd.to_datetime(df["created_utc"])
+            for (ticker, d), group_df in df_exploded.groupby(
+                ["tickers", df_exploded["created_utc"].dt.date]
+            ):
+                object_path = f"data/ticker={ticker}/date={d}/reddit_raw.csv"
 
-            for (subreddit, d), df_day in df.groupby(["subreddit", df["created_utc"].dt.date]):
-                object_path = f"{reddit_bucket_name}/data/{subreddit}/date={d}/reddit_raw.csv"
-                csv_bytes = df_day.to_csv(index=False).encode("utf-8")
+                csv_bytes = group_df.to_csv(index=False).encode("utf-8")
 
                 s3_client.put_object(
                     reddit_bucket_name,
                     object_path,
                     csv_bytes,
+                    content_type="text/csv",
                 )
-                print(f"[{subreddit}] Saved {len(df_day)} rows to {object_path}")
 
-        updated_reddit_date = get_last_reddit_date()
-        produced_reddit_date = run_reddit_producer(updated_reddit_date)
+                print(f"[Reddit] Saved {len(group_df)} rows to {object_path}")
+
+        last_reddit_date = get_last_reddit_date()
+        updated_reddit_date = run_reddit_producer(last_reddit_date)
         reddit_df = run_consume_reddit_avro()
 
-        produced_reddit_date >> reddit_df >> save_reddit_raw_to_minio(reddit_df)
+        last_reddit_date >> \
+        updated_reddit_date >> \
+        put_reddit_metadata(updated_reddit_date) >> \
+        reddit_df >> \
+        save_reddit_raw_to_minio(reddit_df)
 
     @task()
     def end_pipeline() -> None:

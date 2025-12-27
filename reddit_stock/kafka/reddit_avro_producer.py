@@ -23,7 +23,9 @@ class RedditAvroProducer:
             self.schema_path = schema_path
         else:
             base_dir = os.path.dirname(os.path.abspath(__file__))
-            self.schema_path = os.path.normpath(os.path.join(base_dir, "schemas", "reddit_record.avsc"))
+            self.schema_path = os.path.normpath(
+                os.path.join(base_dir, "schemas", "reddit_record.avsc")
+            )
 
         self.admin = AdminClient({"bootstrap.servers": self.bootstrap_servers})
         self._ensure_topic()
@@ -50,7 +52,8 @@ class RedditAvroProducer:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         try:
-            if hasattr(self, "producer"): # prevents error if self.producer was never created
+            # prevents error if self.producer was never created
+            if hasattr(self, "producer"):
                 self.producer.flush()
         except Exception as e:
             print(f"Warning: failed to close producer cleanly: {e}")
@@ -68,39 +71,57 @@ class RedditAvroProducer:
         else:
             print(f"Topic exists: {self.topic}")
 
-    def run(self, subreddits: dict, keywords: list, start_date=None, end_date=None, fallback_days=30):
+    def run(self, subreddits: dict, ticker_keywords: dict, start_date=None, fallback_days=30):
         if not subreddits or not isinstance(subreddits, dict):
             raise ValueError("`subreddits` must be a non-empty dict of subreddit lists.")
-        if not keywords or not isinstance(keywords, list):
-            raise ValueError("`keywords` must be a non-empty list of strings.")
+        
+        if not ticker_keywords or not isinstance(ticker_keywords, dict):
+            raise ValueError("`ticker_keywords` must be a non-empty dict.")
     
         total = 0
         latest_date = None
+
         today = date.today()
-        start_date = start_date or (today - timedelta(days=fallback_days))
-        end_date = end_date or today
-        print(f"[Producer] Fetching posts {start_date} → {end_date}")
+        max_date = today - timedelta(days=1)
+        start_date = start_date or (max_date - timedelta(days=fallback_days))
 
-        def post_in_timeframe(submission):
-            created = datetime.fromtimestamp(submission.created_utc).date()
-            return start_date <= created <= end_date
+        print(f"[Producer] Fetching Reddit posts since {start_date}")
 
-        def contains_keyword(submission):
-            text = f"{submission.title} {submission.selftext or ''}".lower()
-            return any(k in text for k in keywords)
+        def post_is_new(submission):
+            created_date = datetime.fromtimestamp(
+                submission.created_utc, tz=timezone.utc
+            ).date()
+
+            return start_date < created_date <= max_date
+
+
+        def detect_tickers(text: str) -> list[str]:
+            text = (text or "").lower()
+            found = []
+
+            for ticker, keywords in ticker_keywords.items():
+                if any(k in text for k in keywords):
+                    found.append(ticker)
+
+            return found
 
         for group, subreddit_list in subreddits.items():
             print(f"\n[Group: {group}] Processing {len(subreddit_list)} subreddits...")
+
             for subreddit_name in subreddit_list:
                 try:
                     subreddit = self.reddit.subreddit(subreddit_name)
                     print(f"Fetching from r/{subreddit_name}...")
 
                     for submission in subreddit.new(limit=None):
-                        if not post_in_timeframe(submission):
+                        if not post_is_new(submission):
                             continue
-                        # Only filter by keywords for finance/tech groups
-                        if group in ["finance", "tech"] and not contains_keyword(submission):
+
+                        full_text = f"{submission.title} {submission.selftext or ''}".strip()
+                        detected_tickers = detect_tickers(full_text)
+
+                        # Skip posts unrelated to our target tickers
+                        if not detected_tickers:
                             continue
 
                         record = {
@@ -109,6 +130,7 @@ class RedditAvroProducer:
                             "title": submission.title,
                             "selftext": submission.selftext,
                             "created_utc": submission.created_utc,
+                            "tickers": detected_tickers,
                             "score": submission.score,
                             "upvote_ratio": submission.upvote_ratio,
                             "num_comments": submission.num_comments,
@@ -116,10 +138,16 @@ class RedditAvroProducer:
                             "url": submission.url
                         }
                     
-                        self.producer.produce(topic=self.topic, key=submission.id, value=record)
+                        self.producer.produce(
+                            topic=self.topic,
+                            key=submission.id,
+                            value=record,
+                        )
+
                         total += 1
                         dt = datetime.fromtimestamp(submission.created_utc, tz=timezone.utc)
-                        latest_date = dt.date()
+                        latest_date = max(latest_date, dt) if latest_date else dt
+
                         print(f"Produced: [{subreddit_name}] {submission.title[:80]}")
                         
                 except Exception as e:
@@ -128,5 +156,11 @@ class RedditAvroProducer:
 
         self.producer.flush()
         latest_date = latest_date or start_date
-        print(f"[Producer] Published {total} records from {sum(len(v) for v in subreddits.values())} subreddits up to {latest_date}")
+
+        print(
+            f"[Producer] Published {total} records "
+            f"from {sum(len(v) for v in subreddits.values())} subreddits "
+            f"up to {latest_date}"
+        )
+
         return latest_date

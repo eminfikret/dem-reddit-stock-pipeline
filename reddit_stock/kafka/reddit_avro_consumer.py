@@ -1,7 +1,7 @@
 import os
 import pandas as pd
 from confluent_kafka.avro import AvroConsumer
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 class RedditAvroConsumer:
@@ -57,8 +57,10 @@ class RedditAvroConsumer:
             idle_count = 0
             value = msg.value()
             if value:
-                value["created_utc"] = datetime.fromtimestamp(value["created_utc"]).date() # change date format
-                print(f"Consumed message: {value}")  # print each record
+                value["created_utc"] = datetime.fromtimestamp(
+                    value["created_utc"], tz=timezone.utc
+                )
+                print(f"Consumed message: {value}")
                 records.append(value)
 
         if not records:

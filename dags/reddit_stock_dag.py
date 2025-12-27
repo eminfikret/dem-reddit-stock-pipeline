@@ -4,6 +4,11 @@ from datetime import date, datetime, timedelta
 
 from airflow.sdk import dag, task, task_group
 
+from pyspark import SparkContext
+from pyspark.sql import SparkSession
+from pyspark.sql.types import DoubleType, IntegerType
+from pyspark.sql.functions import col, to_date
+
 from reddit_stock.s3.minio.minio_client import MinioClient 
 
 from reddit_stock.kafka.stock_avro_consumer import StockAvroConsumer
@@ -104,16 +109,72 @@ def reddit_stock_dag():
         put_stock_metadata(updated_stock_date) >> \
         stock_df >> \
         save_stock_raw_to_minio(stock_df)
+    
+    @task.pyspark(config_kwargs={
+        "spark.hadoop.fs.s3a.endpoint": "http://minio:9000",
+        "spark.hadoop.fs.s3a.access.key": "minioadmin",
+        "spark.hadoop.fs.s3a.secret.key": "minioadmin",
+        "spark.hadoop.fs.s3a.path.style.access": "true",
+        "spark.hadoop.fs.s3a.connection.ssl.enabled": "false",
+        "spark.jars.packages": "org.apache.hadoop:hadoop-aws:3.4.0,com.amazonaws:aws-java-sdk-bundle:1.12.772",
+    })
+    def spark_stock_clean_task(spark: SparkSession, sc: SparkContext) -> None:
+        print("[Spark] Starting stock data cleaning and save pipeline (local mode)")
 
+        input_path = "s3a://dem-reddit-stock-pipeline/raw/stock/data/"
+        output_path = "s3a://dem-reddit-stock-pipeline/clean/stock/"
+
+        print(f"[Spark] Attempting to read CSV files from path: {input_path}")
+        
+        df = (
+            spark.read
+            .option("header", True)
+            .option("recursiveFileLookup", "true") 
+            .csv(input_path)
+        )
+
+        if df.rdd.isEmpty():
+            print("[Spark] No raw data found or path is empty — skipping cleaning.")
+            return
+        
+        print(f"[Spark] Successfully read {df.count()} initial records.")
+
+
+        df_clean = (
+            df.dropna(subset=["ticker", "date", "open", "close"])
+            .withColumn("date", to_date(col("date")))
+            .withColumn("open", col("open").cast(DoubleType()))
+            .withColumn("close", col("close").cast(DoubleType()))
+            .withColumn("high", col("high").cast(DoubleType()))
+            .withColumn("low", col("low").cast(DoubleType()))
+            .withColumn("volume", col("volume").cast(IntegerType()))
+            .dropDuplicates(["ticker", "date"])
+            .orderBy("ticker", "date")
+        )
+
+        count = df_clean.count()
+        print(f"[Spark] Cleaned {count} records — saving to {output_path}")
+
+        (
+            df_clean.write
+            .mode("overwrite")
+            .partitionBy("ticker", "date")
+            .format("parquet")
+            .save(output_path)
+        )
+
+        print("[Spark] Cleaning and save completed successfully.")
+        
     @task()
     def end_pipeline() -> None:
         print(f"Reddit-Stock pipeline finished successfully!")
-    
-    
+
+
     start_pipeline() >> \
     ensure_bucket() >> \
-    [stock_ingestion_group()] >> \
+    stock_ingestion_group() >> \
+    spark_stock_clean_task() >> \
     end_pipeline()
-        
+            
         
 reddit_stock_dag()

@@ -9,3 +9,4 @@ confluent_kafka[avro]
 fastavro
 pyarrow
 pyspark
+textblob

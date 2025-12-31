@@ -4,11 +4,6 @@ from datetime import date, datetime, timedelta
 
 from airflow.sdk import dag, task, task_group
 
-from pyspark import SparkContext
-from pyspark.sql import SparkSession
-from pyspark.sql.types import DoubleType, IntegerType
-from pyspark.sql.functions import col, to_date
-
 from reddit_stock.s3.minio.minio_client import MinioClient 
 
 from reddit_stock.kafka.stock_avro_consumer import StockAvroConsumer
@@ -31,7 +26,8 @@ from reddit_stock.kafka.reddit_avro_consumer import RedditAvroConsumer
 def reddit_stock_dag():
     stock_bucket_name = "stock-data-raw"
     reddit_bucket_name = "reddit-data-raw"
-    buckets = [stock_bucket_name, reddit_bucket_name]
+    features_bucket_name = "reddit-stock-features"
+    buckets = [stock_bucket_name, reddit_bucket_name, features_bucket_name]
     s3_client = MinioClient(buckets=buckets)
 
     ticker_keywords = {
@@ -133,17 +129,6 @@ def reddit_stock_dag():
         put_stock_metadata(updated_stock_date) >> \
         stock_df >> \
         save_stock_raw_to_minio(stock_df)
-    
-    @task.pyspark(config_kwargs={
-        "spark.hadoop.fs.s3a.endpoint": "http://minio:9000",
-        "spark.hadoop.fs.s3a.access.key": "minioadmin",
-        "spark.hadoop.fs.s3a.secret.key": "minioadmin",
-        "spark.hadoop.fs.s3a.path.style.access": "true",
-        "spark.hadoop.fs.s3a.connection.ssl.enabled": "false",
-        "spark.jars.packages": "org.apache.hadoop:hadoop-aws:3.4.0,com.amazonaws:aws-java-sdk-bundle:1.12.772",
-    })
-    def spark_stock_clean_task(spark: SparkSession, sc: SparkContext) -> None:
-        print("[Spark] Starting stock data cleaning and save pipeline (local mode)")
 
     @task_group(group_id="reddit_ingestion")
     def reddit_ingestion_group():
@@ -230,22 +215,118 @@ def reddit_stock_dag():
         reddit_df >> \
         save_reddit_raw_to_minio(reddit_df)
 
+
+    @task(task_id="ensure_features_bucket")
+    def ensure_features_bucket():
+        s3_client.ensure_bucket(features_bucket_name)
+        print(f"Features bucket ensured with name {features_bucket_name}")
+
+    @task
+    def spark_feature_engineering():
+        from pyspark.sql import SparkSession, functions as F
+        from pyspark.sql.types import FloatType
+        from textblob import TextBlob
+
+        spark = (
+            SparkSession.builder
+            .appName("reddit-stock-feature-engineering")
+            .getOrCreate()
+        )
+
+        reddit_df = spark.read.csv(
+            "s3a://reddit-data-raw/data/",
+            header=True,
+            inferSchema=True
+        )
+
+        stock_df = spark.read.csv(
+            "s3a://stock-data-raw/data/",
+            header=True,
+            inferSchema=True
+        )
+
+        reddit_df = reddit_df.withColumn(
+            "text",
+            F.concat_ws(" ", F.col("title"), F.col("selftext"))
+        )
+
+        reddit_df = reddit_df.withColumn(
+            "date",
+            F.to_date("created_utc")
+        )
+
+        reddit_df = reddit_df.dropna(subset=["ticker", "date"])
+        reddit_df.cache()
+
+        def sentiment_udf(text):
+            if text is None or text.strip() == "":
+                return 0.0
+            return float(TextBlob(text).sentiment.polarity)
+
+        spark_sentiment_udf = F.udf(sentiment_udf, FloatType())
+
+        reddit_df = reddit_df.withColumn(
+            "sentiment_score",
+            spark_sentiment_udf(F.col("text"))
+        )
+
+        reddit_daily = (
+            reddit_df
+            .groupBy("ticker", "date")
+            .agg(
+                F.count("*").alias("num_posts"),
+                F.avg("score").alias("avg_score"),
+                F.avg("num_comments").alias("avg_num_comments"),
+                F.avg("sentiment_score").alias("avg_sentiment")
+            )
+        )
+
+        stock_df = stock_df.withColumn(
+            "date",
+            F.to_date("date")
+        )
+
+        stock_df = stock_df.dropna(subset=["ticker", "date"])
+
+        features_df = (
+            stock_df
+            .join(
+                reddit_daily,
+                on=["ticker", "date"],
+                how="left"
+            )
+        )
+
+        features_df = features_df.fillna({
+            "num_posts": 0,
+            "avg_score": 0,
+            "avg_num_comments": 0,
+            "avg_sentiment": 0.0
+        })
+
+        features_df.write \
+            .mode("overwrite") \
+            .partitionBy("ticker", "date") \
+            .parquet("s3a://reddit-stock-features/")
+        
+        spark.stop()
+
     @task()
     def end_pipeline() -> None:
         print(f"Reddit-Stock pipeline finished successfully!")
-
 
     start = start_pipeline()
     stock_bucket = ensure_stock_raw_bucket()
     reddit_bucket = ensure_reddit_raw_bucket()
     stock_group = stock_ingestion_group()
     reddit_group = reddit_ingestion_group()
+    features_bucket = ensure_features_bucket()
     end = end_pipeline()
 
     # Run both ingestion processes in parallel
     start >> [stock_bucket, reddit_bucket]
     stock_bucket >> stock_group
     reddit_bucket >> reddit_group
-    [stock_group, reddit_group] >> end
+    [stock_group, reddit_group] >> features_bucket >>spark_feature_engineering() >> end
 
 reddit_stock_dag()

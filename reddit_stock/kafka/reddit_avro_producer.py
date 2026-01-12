@@ -81,9 +81,8 @@ class RedditAvroProducer:
         total = 0
         latest_date = None
 
-        today = date.today()
-        max_date = today - timedelta(days=1)
-        start_date = start_date or (max_date - timedelta(days=fallback_days))
+        end_date = date.today() - timedelta(days=1)
+        start_date = start_date or (end_date - timedelta(days=fallback_days))
 
         print(f"[Producer] Fetching Reddit posts since {start_date}")
 
@@ -92,7 +91,7 @@ class RedditAvroProducer:
                 submission.created_utc, tz=timezone.utc
             ).date()
 
-            return start_date < created_date <= max_date
+            return start_date < created_date <= end_date
 
 
         def detect_tickers(text: str) -> list[str]:

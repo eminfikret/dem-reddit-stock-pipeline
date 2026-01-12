@@ -357,8 +357,6 @@ def reddit_stock_dag():
         import numpy as np
         from sklearn.linear_model import LogisticRegression
         from sklearn.metrics import accuracy_score, f1_score
-        from joblib import dump
-        import tempfile
 
         os.environ["MLFLOW_S3_ENDPOINT_URL"] = "http://minio:9000"
         os.environ["AWS_ACCESS_KEY_ID"] = "minioadmin"
@@ -391,7 +389,8 @@ def reddit_stock_dag():
 
         df["target"] = np.sign(df["next_close"] - df["close"])
         df["target"] = df["target"].map({1: "Up", -1: "Down", 0: "Stable"})
-
+        df = df[df["target"].isin(["Up", "Down"])]
+        
         feature_cols = [
             "open", "high", "low", "close", "volume",
             "num_posts", "avg_score", "avg_num_comments", "avg_sentiment"
@@ -421,10 +420,12 @@ def reddit_stock_dag():
             mlflow.log_metric("accuracy", acc)
             mlflow.log_metric("f1_macro", f1)
 
-            with tempfile.TemporaryDirectory() as tmp:
-                model_path = f"{tmp}/model.joblib"
-                dump(model, model_path)
-                mlflow.log_artifact(model_path, artifact_path="model")
+            import mlflow.sklearn
+            mlflow.sklearn.log_model(
+                sk_model=model,
+                artifact_path="model",
+                registered_model_name="reddit_stock_direction_model",
+            )
 
 
     @task()

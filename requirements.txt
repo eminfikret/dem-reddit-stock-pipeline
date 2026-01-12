@@ -7,6 +7,9 @@ boto3
 minio
 confluent_kafka[avro]
 fastavro
+pandas>=2.2.0
 pyarrow
 pyspark
 textblob
+mlflow
+s3fs

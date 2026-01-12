@@ -65,8 +65,9 @@ class StockAvroProducer:
             raise ValueError("`tickers` must be a non-empty list of tickers.")
     
         today = date.today()
-        start_date = start_date or (today - timedelta(days=fallback_days))
-        end_date = end_date or today
+        end_date = today - timedelta(days=1)
+        start_date = start_date or (end_date - timedelta(days=fallback_days))
+
 
         print(f"[Producer] Fetching {tickers} | {start_date} → {end_date}")
 

@@ -184,28 +184,60 @@ services:
       - ./requirements.spark.txt:/home/jovyan/work/requirements.txt
   
   mlflow:
-      image: ghcr.io/mlflow/mlflow:latest
-      entrypoint: []
-      networks:
+    image: ghcr.io/mlflow/mlflow:latest
+    entrypoint: []
+    networks:
+    - airflow
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_DEFAULT_REGION: us-east-1
+    ports:
+      - "5000:5000"
+    command: >
+      bash -c "
+      pip install psycopg2-binary boto3 && 
+      mlflow server 
+      --backend-store-uri postgresql+psycopg2://postgres:postgres@mlflow-db:5432/mlflow_db 
+      --default-artifact-root s3://mlflow-artifacts/ 
+      --artifacts-destination s3://mlflow-artifacts/ 
+      --host 0.0.0.0 
+      --port 5000
+      --allowed-hosts '*' 
+      --cors-allowed-origins '*'"
+    depends_on:
+      - mlflow-db
+      - minio
+
+  streamlit:
+    image: python:3.11-slim
+    networks:
       - airflow
-      environment:
-        MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-        AWS_ACCESS_KEY_ID: minioadmin
-        AWS_SECRET_ACCESS_KEY: minioadmin
-        AWS_DEFAULT_REGION: us-east-1
-      ports:
-        - "5000:5000"
-      command: >
-        bash -c "
-        pip install psycopg2-binary boto3 && 
-        mlflow server 
-        --backend-store-uri postgresql+psycopg2://postgres:postgres@mlflow-db:5432/mlflow_db 
-        --default-artifact-root s3://mlflow-artifacts/ 
-        --artifacts-destination s3://mlflow-artifacts/ 
-        --host 0.0.0.0 
-        --port 5000
-        --allowed-hosts '*' 
-        --cors-allowed-origins '*'"
-      depends_on:
-        - mlflow-db
-        - minio
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./dashboard:/app
+    working_dir: /app
+    environment:
+      S3_ENDPOINT: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+
+      STOCK_BUCKET: stock-data-raw
+      REDDIT_BUCKET: reddit-data-raw
+      FEATURES_BUCKET: reddit-stock-features
+
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_EXPERIMENT_NAME: reddit_stock_classification
+    command: >
+      bash -c "
+        pip install --no-cache-dir -r requirements.txt &&
+        streamlit run app.py
+          --server.port=8501
+          --server.address=0.0.0.0
+      "
+    depends_on:
+      - minio
+      - mlflow
+  

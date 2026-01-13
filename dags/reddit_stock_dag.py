@@ -4,13 +4,13 @@ from datetime import date, datetime, timedelta
 
 from airflow.sdk import dag, task, task_group
 
-from reddit_stock.s3.minio.minio_client import MinioClient 
+from src.s3.minio.minio_client import MinioClient 
 
-from reddit_stock.kafka.stock_avro_consumer import StockAvroConsumer
-from reddit_stock.kafka.stock_avro_producer import StockAvroProducer
+from src.kafka.stock_avro_consumer import StockAvroConsumer
+from src.kafka.stock_avro_producer import StockAvroProducer
 
-from reddit_stock.kafka.reddit_avro_producer import RedditAvroProducer
-from reddit_stock.kafka.reddit_avro_consumer import RedditAvroConsumer
+from src.kafka.reddit_avro_producer import RedditAvroProducer
+from src.kafka.reddit_avro_consumer import RedditAvroConsumer
 
 from pyspark.sql import SparkSession
 
@@ -45,19 +45,14 @@ def reddit_stock_dag():
     def start_pipeline() -> None:
         print(f"Reddit-Stock pipeline has started!")
 
-    @task(task_id="ensure_stock_raw_bucket")
-    def ensure_stock_raw_bucket():
-        s3_client.ensure_bucket(stock_bucket_name)
-        print(f"Stock bucket created with name: {stock_bucket_name}")
-
-    @task(task_id="ensure_reddit_raw_bucket")
-    def ensure_reddit_raw_bucket():
-        s3_client.ensure_bucket(reddit_bucket_name)
-        print(f"Reddit bucket created with name: {reddit_bucket_name}")
-
     @task_group(group_id="stock_ingestion")
     def stock_ingestion_group():
         stock_metadata_path="/metadata/last_ingested.txt"
+
+        @task(task_id="ensure_stock_raw_bucket")
+        def ensure_stock_raw_bucket():
+            s3_client.ensure_bucket(stock_bucket_name)
+            print(f"Stock bucket created with name: {stock_bucket_name}")
 
         @task
         def get_last_stock_date() -> date:
@@ -125,6 +120,7 @@ def reddit_stock_dag():
         updated_stock_date = run_stock_producer(last_stock_date)
         stock_df = run_consume_stock_avro()
 
+        ensure_stock_raw_bucket() >> \
         last_stock_date >> \
         updated_stock_date >> \
         put_stock_metadata(updated_stock_date) >> \
@@ -134,6 +130,11 @@ def reddit_stock_dag():
     @task_group(group_id="reddit_ingestion")
     def reddit_ingestion_group():
         reddit_metadata_path="/metadata/last_ingested.txt"
+
+        @task(task_id="ensure_reddit_raw_bucket")
+        def ensure_reddit_raw_bucket():
+            s3_client.ensure_bucket(reddit_bucket_name)
+            print(f"Reddit bucket created with name: {reddit_bucket_name}")
 
         @task
         def get_last_reddit_date() -> date:
@@ -215,6 +216,7 @@ def reddit_stock_dag():
         updated_reddit_date = run_reddit_producer(last_reddit_date)
         reddit_df = run_consume_reddit_avro()
 
+        ensure_reddit_raw_bucket() >> \
         last_reddit_date >> \
         updated_reddit_date >> \
         put_reddit_metadata(updated_reddit_date) >> \
@@ -226,7 +228,6 @@ def reddit_stock_dag():
     def ensure_features_bucket():
         s3_client.ensure_bucket(features_bucket_name)
         print(f"Features bucket ensured with name {features_bucket_name}")
-        
 
 
     artifacts_bucket_name = "mlflow-artifacts"
@@ -433,8 +434,6 @@ def reddit_stock_dag():
         print(f"Reddit-Stock pipeline finished successfully!")
 
     start = start_pipeline()
-    stock_bucket = ensure_stock_raw_bucket()
-    reddit_bucket = ensure_reddit_raw_bucket()
     stock_group = stock_ingestion_group()
     reddit_group = reddit_ingestion_group()
     features_bucket = ensure_features_bucket()
@@ -443,10 +442,7 @@ def reddit_stock_dag():
     train_task = train_model()
     end = end_pipeline()
 
-    start >> [stock_bucket, reddit_bucket]
-    stock_bucket >> stock_group
-    reddit_bucket >> reddit_group
-    [stock_group, reddit_group] >> features_bucket
+    start >> [stock_group, reddit_group] >> features_bucket
     features_bucket >> spark_task 
     spark_task >> artifacts_bucket >> train_task 
     train_task>> end

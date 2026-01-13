@@ -1,0 +1,121 @@
+from airflow.sdk import task, task_group
+
+from src.storage.minio_client import MinioClient
+
+
+@task_group(group_id="model_training")
+def model_training_group():
+    """
+    Model training pipeline:
+    - ensure MLflow artifacts bucket
+    - train classification model
+    - log metrics and model to MLflow
+    """
+
+    ARTIFACTS_BUCKET = "mlflow-artifacts"
+    FEATURES_PATH = "s3://reddit-stock-features/features/"
+
+    s3 = MinioClient()
+
+    @task
+    def ensure_bucket():
+        s3.ensure_bucket(ARTIFACTS_BUCKET)
+        print(f"[Training] Bucket ensured: {ARTIFACTS_BUCKET}")
+
+    @task
+    def train_model():
+        import os
+        import mlflow
+        import pandas as pd
+        import numpy as np
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.metrics import accuracy_score, f1_score
+
+        os.environ["MLFLOW_S3_ENDPOINT_URL"] = "http://minio:9000"
+        os.environ["AWS_ACCESS_KEY_ID"] = "minioadmin"
+        os.environ["AWS_SECRET_ACCESS_KEY"] = "minioadmin"
+        os.environ["MLFLOW_S3_IGNORE_SET_CONTENT_LENGTH"] = "true"
+        os.environ["GIT_PYTHON_REFRESH"] = "quiet"
+
+        mlflow.set_tracking_uri("http://mlflow:5000")
+        mlflow.set_experiment("reddit_stock_classification")
+
+        print("[Training] Reading feature data")
+        df = pd.read_parquet(
+            FEATURES_PATH,
+            engine="pyarrow",
+            storage_options={
+                "key": "minioadmin",
+                "secret": "minioadmin",
+                "client_kwargs": {
+                    "endpoint_url": "http://minio:9000"
+                },
+            },
+        )
+
+        if df.empty:
+            raise ValueError("No features available for training")
+
+        print(f"[Training] Loaded {len(df)} rows")
+
+        df = df.sort_values(["ticker", "date"])
+        df["next_close"] = df.groupby("ticker")["close"].shift(-1)
+        df = df.dropna(subset=["next_close"])
+
+        df["target"] = np.sign(df["next_close"] - df["close"])
+        df["target"] = df["target"].map({
+            1: "Up",
+            -1: "Down",
+            0: "Stable",
+        })
+
+        df = df[df["target"].isin(["Up", "Down"])]
+
+        feature_cols = [
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "num_posts",
+            "avg_score",
+            "avg_num_comments",
+            "avg_sentiment",
+        ]
+
+        X = df[feature_cols]
+        y = df["target"]
+
+        split_idx = int(len(df) * 0.8)
+
+        X_train, X_test = X.iloc[:split_idx], X.iloc[split_idx:]
+        y_train, y_test = y.iloc[:split_idx], y.iloc[split_idx:]
+
+        model = LogisticRegression(max_iter=1000)
+        model.fit(X_train, y_train)
+
+        y_pred = model.predict(X_test)
+
+        acc = accuracy_score(y_test, y_pred)
+        f1 = f1_score(y_test, y_pred, average="macro")
+
+        print(f"[Training] Accuracy: {acc:.4f}")
+        print(f"[Training] F1-macro: {f1:.4f}")
+
+        with mlflow.start_run():
+            mlflow.log_param("model_type", "LogisticRegression")
+            mlflow.log_param("max_iter", 1000)
+            mlflow.log_param("n_features", X.shape[1])
+            mlflow.log_metric("accuracy", acc)
+            mlflow.log_metric("f1_macro", f1)
+
+            import mlflow.sklearn
+            mlflow.sklearn.log_model(
+                model,
+                artifact_path="model",
+                registered_model_name="reddit_stock_direction_model",
+            )
+
+        print("[Training] Model logged to MLflow")
+
+    ensure_bucket() >> train_model()

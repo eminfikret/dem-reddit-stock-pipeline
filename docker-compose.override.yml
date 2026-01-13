@@ -113,6 +113,23 @@ services:
     depends_on:
       - redpanda-0
 
+  kafka-init:
+    image: python:3.11-slim
+    container_name: kafka-init
+    networks:
+      - airflow
+    depends_on:
+      - redpanda-0
+    volumes:
+      - ./scripts:/scripts
+    working_dir: /scripts
+    command: >
+      sh -c "
+      pip install --no-cache-dir confluent-kafka &&
+      python create_topics.py
+      "
+    restart: "no"
+
   minio:
     image: minio/minio:latest
     command: server /data --console-address ":9001"

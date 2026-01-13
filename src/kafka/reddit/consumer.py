@@ -4,7 +4,7 @@ from confluent_kafka.avro import AvroConsumer
 from datetime import datetime, timezone
 
 
-class RedditAvroConsumer:
+class RedditConsumer:
     def __init__(
         self,
         topic: str = None,

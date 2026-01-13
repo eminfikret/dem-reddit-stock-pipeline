@@ -9,7 +9,6 @@ class MinioClient:
         access_key: str = None,
         secret_key: str = None,
         secure: bool = None,
-        buckets: list = None,  # now a list of bucket names
     ):
         self.endpoint = endpoint or os.getenv("MINIO_ENDPOINT", "minio:9000")
         self.access_key = access_key or os.getenv("MINIO_ACCESS_KEY", "minioadmin")
@@ -20,20 +19,12 @@ class MinioClient:
             else os.getenv("MINIO_SECURE", "false").lower() == "true"
         )
 
-        if not buckets or not isinstance(buckets, list):
-            buckets = [os.getenv("MINIO_DEFAULT_BUCKET", "dem-reddit-stock-pipeline")]
-        self.buckets = buckets
-
         self.client = Minio(
             self.endpoint,
             access_key=self.access_key,
             secret_key=self.secret_key,
             secure=self.secure,
         )
-
-        # Ensure all buckets exist
-        for bucket_name in self.buckets:
-            self.ensure_bucket(bucket_name)
 
     def ensure_bucket(self, bucket_name: str):
         if not self.client.bucket_exists(bucket_name):
@@ -43,8 +34,6 @@ class MinioClient:
             print(f"Bucket already exists: {bucket_name}")
 
     def get_object(self, bucket_name: str, path: str) -> bytes:
-        if bucket_name not in self.buckets:
-            raise ValueError(f"Unknown bucket: {bucket_name}")
         try:
             response = self.client.get_object(bucket_name, path)
             data = response.read()
@@ -57,8 +46,6 @@ class MinioClient:
             return b""
 
     def put_object(self, bucket_name: str, path: str, data: bytes, content_type="application/octet-stream"):
-        if bucket_name not in self.buckets:
-            raise ValueError(f"Unknown bucket: {bucket_name}")
         try:
             self.client.put_object(
                 bucket_name,

@@ -6,9 +6,9 @@ STOCK_BUCKET = "stock-data-raw"
 FEATURES_BUCKET = "reddit-stock-features"
 ARTIFACTS_BUCKET = "mlflow-artifacts"
 
-RAW_DATA_PREFIX = "data/"
-FEATURES_PREFIX = "features/"
-METADATA_PREFIX = "metadata/"
+RAW_DATA_PREFIX = "data"
+FEATURES_PREFIX = "features"
+METADATA_PREFIX = "metadata"
 
 # Business Logic
 FALLBACK_DAYS = 30
@@ -101,7 +101,7 @@ SPARK_S3_CONFIG = {
     "spark.hadoop.fs.s3a.connection.ssl.enabled": str(MINIO_SECURE).lower(),
     "spark.jars.packages": (
         "org.apache.hadoop:hadoop-aws:3.4.0,"
-        "com.amazonaws:aws-java-sdk-bundle:1.12.772"
+        "software.amazon.awssdk:s3:2.23.19"
     ),
     "spark.sql.shuffle.partitions": "8",
     "spark.default.parallelism": "8",

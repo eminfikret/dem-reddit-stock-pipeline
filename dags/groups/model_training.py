@@ -3,9 +3,10 @@ from airflow.sdk import task, task_group
 from src.config.settings import (
     ARTIFACTS_BUCKET,
     FEATURES_BUCKET,
+    FEATURES_PREFIX,
     MINIO_ACCESS_KEY,
-    MINIO_ENDPOINT,
     MINIO_SECRET_KEY,
+    MLFLOW_S3_ENDPOINT_URL,
     MLFLOW_TRACKING_URI
 )
 from src.storage.minio_client import MinioClient
@@ -37,7 +38,7 @@ def model_training_group():
         from sklearn.linear_model import LogisticRegression
         from sklearn.metrics import accuracy_score, f1_score
 
-        os.environ["MLFLOW_S3_ENDPOINT_URL"] = MINIO_ENDPOINT
+        os.environ["MLFLOW_S3_ENDPOINT_URL"] = MLFLOW_S3_ENDPOINT_URL
         os.environ["AWS_ACCESS_KEY_ID"] = MINIO_ACCESS_KEY
         os.environ["AWS_SECRET_ACCESS_KEY"] = MINIO_SECRET_KEY
         os.environ["MLFLOW_S3_IGNORE_SET_CONTENT_LENGTH"] = "true"
@@ -48,13 +49,13 @@ def model_training_group():
 
         print("[Training] Reading feature data")
         df = pd.read_parquet(
-            FEATURES_BUCKET,
+            f"s3://{FEATURES_BUCKET}/{FEATURES_PREFIX}/",
             engine="pyarrow",
             storage_options={
                 "key": MINIO_ACCESS_KEY,
                 "secret": MINIO_SECRET_KEY,
                 "client_kwargs": {
-                    "endpoint_url": MINIO_ENDPOINT
+                    "endpoint_url": MLFLOW_S3_ENDPOINT_URL
                 },
             },
         )

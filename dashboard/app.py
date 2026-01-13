@@ -1,3 +1,5 @@
+# TODO: Refactor this
+
 import os
 from datetime import datetime, timezone
 
@@ -75,7 +77,7 @@ def load_features_df() -> pd.DataFrame:
     df["movement"] = df["movement"].map({1.0: "Up", -1.0: "Down", 0.0: "Stable"})
     return df
 
-
+# TODO: Fix docker compose env vars
 def set_mlflow_env():
     os.environ["MLFLOW_S3_ENDPOINT_URL"] = S3_ENDPOINT
     os.environ["AWS_ACCESS_KEY_ID"] = AWS_ACCESS_KEY_ID

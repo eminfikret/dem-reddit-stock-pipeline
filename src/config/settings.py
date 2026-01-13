@@ -76,8 +76,9 @@ STOCK_CONSUMER_GROUP = "stock-consumer"
 # MinIO / S3
 MINIO_ENDPOINT = os.getenv(
     "MINIO_ENDPOINT",
-    "http://minio:9000"
+    "minio:9000"
 )
+MLFLOW_S3_ENDPOINT_URL = f"http://{MINIO_ENDPOINT}"
 MINIO_ACCESS_KEY = os.getenv(
     "MINIO_ACCESS_KEY",
     "minioadmin"

@@ -1,3 +1,6 @@
+# TODO: Fix env vars between containers
+# Maybe remove spark container
+
 name: dem-reddit-stock-pipeline
 
 volumes:

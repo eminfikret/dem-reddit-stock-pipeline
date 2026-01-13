@@ -1,7 +1,6 @@
 from airflow.sdk import task, task_group
 from pyspark.sql import SparkSession
 
-from src.utils.logging import log_dataframe
 from src.config.settings import (
     FEATURES_BUCKET,
     FEATURES_PREFIX,
@@ -38,7 +37,7 @@ def feature_engineering_group():
 
         print("[Features] Reading raw Reddit data")
         reddit_df = spark.read.json(
-            f"s3a:/{REDDIT_BUCKET}/{RAW_DATA_PREFIX}/"
+            f"s3a://{REDDIT_BUCKET}/{RAW_DATA_PREFIX}/"
         )
 
         print("[Features] Reading raw stock data")
@@ -112,9 +111,10 @@ def feature_engineering_group():
                 "avg_sentiment": 0.0,
             })
         )
+        
 
-        log_dataframe(features_df, name="RedditStockFeatures")
         print("[Features] Writing features to MinIO")
+        features_df.show()
 
         features_df.write \
             .mode("overwrite") \

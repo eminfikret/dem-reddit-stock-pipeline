@@ -2,8 +2,14 @@ import pandas as pd
 from datetime import date, timedelta
 from airflow.sdk import task, task_group
 
-from src.config.settings import STOCK_TICKERS
 from src.utils.logging import log_dataframe
+from src.config.settings import (
+    FALLBACK_DAYS,
+    METADATA_PATH,
+    RAW_DATA_PREFIX,
+    STOCK_BUCKET,
+    STOCK_TICKERS
+)
 from src.storage.minio_client import MinioClient
 from src.kafka.stock.producer import YfStockProducer
 from src.kafka.stock.consumer import YfStockConsumer
@@ -19,21 +25,16 @@ def stock_ingestion_group():
     - consume from Kafka
     - store raw CSVs in MinIO
     """
-
-    METADATA_PATH = "metadata/last_ingested.txt"
-    FALLBACK_DAYS = 30
-
     s3_client = MinioClient()
-    bucket = "stock-data-raw"
 
     @task
     def ensure_bucket():
-        s3_client.ensure_bucket(bucket)
-        print(f"[StockIngestion] Bucket ensured: {bucket}")
+        s3_client.ensure_bucket(STOCK_BUCKET)
+        print(f"[StockIngestion] Bucket ensured: {STOCK_BUCKET}")
 
     @task
     def get_last_ingested_date() -> date:
-        data = s3_client.get_object(bucket, METADATA_PATH)
+        data = s3_client.get_object(STOCK_BUCKET, METADATA_PATH)
 
         if not data:
             fallback = date.today() - timedelta(days=FALLBACK_DAYS)
@@ -60,7 +61,7 @@ def stock_ingestion_group():
         producer = YfStockProducer()
 
         latest_date = producer.produce(
-            tickers=list(STOCK_TICKERS.keys()),
+            tickers=STOCK_TICKERS,
             start_date=start_date,
             end_date=date.today() - timedelta(days=1),
         )
@@ -75,7 +76,7 @@ def stock_ingestion_group():
     @task
     def write_metadata(latest_date: date):
         s3_client.put_object(
-            bucket,
+            STOCK_BUCKET,
             METADATA_PATH,
             latest_date.strftime("%Y-%m-%d").encode("utf-8"),
             content_type="text/plain",
@@ -98,10 +99,10 @@ def stock_ingestion_group():
         for (ticker, d), group in df.groupby(
             ["ticker", df["date"].dt.date]
         ):
-            object_path = f"data/ticker={ticker}/date={d}/stock_raw.csv"
+            object_path = f"{RAW_DATA_PREFIX}/ticker={ticker}/date={d}/stock_raw.csv"
 
             s3_client.put_object(
-                bucket,
+                STOCK_BUCKET,
                 object_path,
                 group.to_csv(index=False).encode("utf-8"),
             )

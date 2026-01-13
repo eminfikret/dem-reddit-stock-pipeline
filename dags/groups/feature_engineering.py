@@ -1,8 +1,16 @@
 from airflow.sdk import task, task_group
 from pyspark.sql import SparkSession
 
-from src.storage.minio_client import MinioClient
 from src.utils.logging import log_dataframe
+from src.config.settings import (
+    FEATURES_BUCKET,
+    FEATURES_PREFIX,
+    RAW_DATA_PREFIX,
+    REDDIT_BUCKET,
+    SPARK_S3_CONFIG,
+    STOCK_BUCKET
+)
+from src.storage.minio_client import MinioClient
 
 
 @task_group(group_id="feature_engineering")
@@ -15,31 +23,14 @@ def feature_engineering_group():
     - write parquet features to MinIO
     """
 
-    FEATURES_BUCKET = "reddit-stock-features"
-    FEATURES_PATH = "features/"
-
-    s3 = MinioClient()
+    s3_client = MinioClient()
 
     @task
     def ensure_bucket():
-        s3.ensure_bucket(FEATURES_BUCKET)
+        s3_client.ensure_bucket(FEATURES_BUCKET)
         print(f"[Features] Bucket ensured: {FEATURES_BUCKET}")
 
-    @task.pyspark(
-        config_kwargs={
-            "spark.hadoop.fs.s3a.endpoint": "http://minio:9000",
-            "spark.hadoop.fs.s3a.access.key": "minioadmin",
-            "spark.hadoop.fs.s3a.secret.key": "minioadmin",
-            "spark.hadoop.fs.s3a.path.style.access": "true",
-            "spark.hadoop.fs.s3a.connection.ssl.enabled": "false",
-            "spark.jars.packages": (
-                "org.apache.hadoop:hadoop-aws:3.4.0,"
-                "com.amazonaws:aws-java-sdk-bundle:1.12.772"
-            ),
-            "spark.sql.shuffle.partitions": "8",
-            "spark.default.parallelism": "8",
-        }
-    )
+    @task.pyspark(config_kwargs=SPARK_S3_CONFIG)
     def build_features(spark: SparkSession):
         from pyspark.sql import functions as F
         from pyspark.sql.types import FloatType
@@ -47,12 +38,12 @@ def feature_engineering_group():
 
         print("[Features] Reading raw Reddit data")
         reddit_df = spark.read.json(
-            "s3a://reddit-data-raw/data/"
+            f"s3a:/{REDDIT_BUCKET}/{RAW_DATA_PREFIX}/"
         )
 
         print("[Features] Reading raw stock data")
         stock_df = spark.read.csv(
-            "s3a://stock-data-raw/data/",
+            f"s3a://{STOCK_BUCKET}/{RAW_DATA_PREFIX}/",
             header=True,
             inferSchema=True,
         )
@@ -128,7 +119,7 @@ def feature_engineering_group():
         features_df.write \
             .mode("overwrite") \
             .parquet(
-                f"s3a://{FEATURES_BUCKET}/{FEATURES_PATH}"
+                f"s3a://{FEATURES_BUCKET}/{FEATURES_PREFIX}"
             )
 
         print("[Features] Feature engineering completed successfully")

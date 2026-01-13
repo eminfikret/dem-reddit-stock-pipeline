@@ -2,31 +2,23 @@ import os
 from datetime import date
 import yfinance as yf
 from confluent_kafka.avro import AvroProducer, load, loads
+from src.config.settings import KAFKA_BOOTSTRAP, SCHEMA_REGISTRY_URL, STOCK_KAFKA_TOPIC
+
 
 
 class YfStockProducer:
     def __init__(
         self,
-        topic: str | None = None,
-        schema_path: str | None = None,
-        bootstrap_servers: str | None = None,
-        schema_registry_url: str | None = None,
+        topic: str = STOCK_KAFKA_TOPIC,
+        bootstrap_servers: str = KAFKA_BOOTSTRAP,
+        schema_registry_url: str = SCHEMA_REGISTRY_URL,
     ):
-        self.topic = topic or os.getenv(
-            "KAFKA_TOPIC",
-            "stock_prices",
-        )
-        self.bootstrap_servers = bootstrap_servers or os.getenv(
-            "KAFKA_BOOTSTRAP",
-            "redpanda-0:9092",
-        )
-        self.schema_registry_url = schema_registry_url or os.getenv(
-            "SCHEMA_REGISTRY_URL",
-            "http://redpanda-0:8081",
-        )
+        self.topic = topic
+        self.bootstrap_servers = bootstrap_servers
+        self.schema_registry_url = schema_registry_url
 
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        self.schema_path = schema_path or os.path.join(
+        self.schema_path =  os.path.join(
             base_dir,
             "schemas",
             "yfinance_stock_record.avsc",

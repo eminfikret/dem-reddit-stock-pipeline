@@ -4,29 +4,22 @@ from typing import Dict, List
 
 import praw
 from confluent_kafka.avro import AvroProducer, load, loads
+from src.config.settings import KAFKA_BOOTSTRAP, REDDIT_CLIENT_ID, REDDIT_CLIENT_SECRET, REDDIT_KAFKA_TOPIC, REDDIT_USER_AGENT, SCHEMA_REGISTRY_URL
 
 
 class RedditProducer:
     def __init__(
         self,
-        topic: str | None = None,
-        schema_path: str | None = None,
-        bootstrap_servers: str | None = None,
-        schema_registry_url: str | None = None,
+        topic: str = REDDIT_KAFKA_TOPIC,
+        bootstrap_servers: str = KAFKA_BOOTSTRAP,
+        schema_registry_url: str = SCHEMA_REGISTRY_URL,
     ):
-        self.topic = topic or os.getenv(
-            "REDDIT_KAFKA_TOPIC",
-            "reddit_posts_raw"
-        )
-        self.bootstrap_servers = bootstrap_servers or os.getenv(
-            "KAFKA_BOOTSTRAP", "redpanda-0:9092"
-        )
-        self.schema_registry_url = schema_registry_url or os.getenv(
-            "SCHEMA_REGISTRY_URL", "http://redpanda-0:8081"
-        )
+        self.topic = topic
+        self.bootstrap_servers = bootstrap_servers
+        self.schema_registry_url = schema_registry_url
 
         base_dir = os.path.dirname(os.path.abspath(__file__))
-        self.schema_path = schema_path or os.path.join(
+        self.schema_path = os.path.join(
             base_dir, "schemas", "reddit_record.avsc"
         )
 
@@ -40,12 +33,9 @@ class RedditProducer:
         )
 
         self.reddit = praw.Reddit(
-            client_id=os.getenv("REDDIT_CLIENT_ID"),
-            client_secret=os.getenv("REDDIT_CLIENT_SECRET"),
-            user_agent=os.getenv(
-                "REDDIT_USER_AGENT",
-                "dem-reddit-producer/1.0",
-            ),
+            client_id=REDDIT_CLIENT_ID,
+            client_secret=REDDIT_CLIENT_SECRET,
+            user_agent=REDDIT_USER_AGENT,
         )
 
     def produce(

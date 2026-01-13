@@ -1,33 +1,22 @@
 import os
 import pandas as pd
 from confluent_kafka.avro import AvroConsumer
+from src.config.settings import KAFKA_BOOTSTRAP, SCHEMA_REGISTRY_URL, STOCK_CONSUMER_GROUP, STOCK_KAFKA_TOPIC
 
 
 class YfStockConsumer:
     def __init__(
         self,
-        topic: str | None = None,
-        bootstrap_servers: str | None = None,
-        schema_registry_url: str | None = None,
-        group_id: str = "stock-consumer",
+        topic: str = STOCK_KAFKA_TOPIC,
+        bootstrap_servers: str = KAFKA_BOOTSTRAP,
+        schema_registry_url: str = SCHEMA_REGISTRY_URL,
+        group_id: str = STOCK_CONSUMER_GROUP,
     ):
-        self.topic = topic or os.getenv(
-            "KAFKA_TOPIC",
-            "stock_prices"
-        )
-        self.bootstrap_servers = bootstrap_servers or os.getenv(
-            "KAFKA_BOOTSTRAP",
-            "redpanda-0:9092"
-        )
-        self.schema_registry_url = schema_registry_url or os.getenv(
-            "SCHEMA_REGISTRY_URL",
-            "http://redpanda-0:8081"
-        )
-        self.group_id = group_id or os.getenv(
-            "STOCK_CONSUMER_GROUP",
-            "stock-consumer",
-        )
-
+        self.topic = topic
+        self.bootstrap_servers = bootstrap_servers
+        self.schema_registry_url = schema_registry_url
+        self.group_id = group_id
+        
     def consume(
         self,
         poll_timeout: float = 2.0,

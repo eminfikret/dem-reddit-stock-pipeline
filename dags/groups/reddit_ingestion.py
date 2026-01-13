@@ -2,10 +2,18 @@ import pandas as pd
 from datetime import date, timedelta
 from airflow.sdk import task, task_group
 
+from src.utils.logging import log_dataframe
+from src.config.settings import (
+    FALLBACK_DAYS,
+    METADATA_PATH,
+    RAW_DATA_PREFIX,
+    REDDIT_BUCKET,
+    TARGET_SUBREDDITS,
+    TICKER_KEYWORDS
+)
 from src.storage.minio_client import MinioClient
 from src.kafka.reddit.producer import RedditProducer
 from src.kafka.reddit.consumer import RedditConsumer
-from src.utils.logging import log_dataframe
 
 
 @task_group(group_id="reddit_ingestion")
@@ -19,56 +27,16 @@ def reddit_ingestion_group():
     - store raw JSONL in MinIO
     """
 
-    BUCKET = "reddit-data-raw"
-    METADATA_PATH = "metadata/last_ingested.txt"
-    FALLBACK_DAYS = 30
-
-    s3 = MinioClient()
-
-    TICKER_KEYWORDS = {
-        "NVDA": [
-            "nvidia",
-            "nvda"
-        ],
-        "TSLA": [
-            "tesla",
-            "tsla"
-        ],
-    }
-
-    TARGET_SUBREDDITS = {
-        "focused": [
-            "NvidiaStock",
-            "NVDA_Stock",
-            "NVIDIA"
-        ],
-        "finance": [
-            "wallstreetbets",
-            "WallStreetbetsELITE",
-            "stocks",
-            "StocksAndTrading",
-            "options",
-            "investing",
-            "portfolios",
-            "ValueInvesting"
-        ],
-        "tech": [
-            "technology",
-            "technews",
-            "hardware",
-            "MachineLearning",
-            "ArtificialInteligence"
-        ]
-    }
+    s3_client = MinioClient()
 
     @task
     def ensure_bucket():
-        s3.ensure_bucket(BUCKET)
-        print(f"[RedditIngestion] Bucket ensured: {BUCKET}")
+        s3_client.ensure_bucket(REDDIT_BUCKET)
+        print(f"[RedditIngestion] Bucket ensured: {REDDIT_BUCKET}")
 
     @task
     def get_last_ingested_date() -> date:
-        data = s3.get_object(BUCKET, METADATA_PATH)
+        data = s3_client.get_object(REDDIT_BUCKET, METADATA_PATH)
 
         if not data:
             fallback = date.today() - timedelta(days=FALLBACK_DAYS)
@@ -108,8 +76,8 @@ def reddit_ingestion_group():
 
     @task
     def write_metadata(latest_date: date):
-        s3.put_object(
-            BUCKET,
+        s3_client.put_object(
+            REDDIT_BUCKET,
             METADATA_PATH,
             latest_date.strftime("%Y-%m-%d").encode(),
             content_type="text/plain",
@@ -134,10 +102,10 @@ def reddit_ingestion_group():
         for (ticker, d), group in df.groupby(
             ["tickers", df["created_utc"].dt.date]
         ):
-            path = f"data/ticker={ticker}/date={d}/reddit_raw.jsonl"
+            path = f"{RAW_DATA_PREFIX}/ticker={ticker}/date={d}/reddit_raw.jsonl"
 
-            s3.put_object(
-                BUCKET,
+            s3_client.put_object(
+                REDDIT_BUCKET,
                 path,
                 group.to_json(
                     orient="records",

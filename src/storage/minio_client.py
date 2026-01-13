@@ -1,23 +1,25 @@
-import os
 from io import BytesIO
 from minio import Minio
+
+from src.config.settings import (
+    MINIO_ACCESS_KEY,
+    MINIO_ENDPOINT,
+    MINIO_SECRET_KEY,
+    MINIO_SECURE
+)
 
 class MinioClient:
     def __init__(
         self,
-        endpoint: str = None,
-        access_key: str = None,
-        secret_key: str = None,
-        secure: bool = None,
+        endpoint: str = MINIO_ENDPOINT,
+        access_key: str = MINIO_ACCESS_KEY,
+        secret_key: str = MINIO_SECRET_KEY,
+        secure: bool = MINIO_SECURE,
     ):
-        self.endpoint = endpoint or os.getenv("MINIO_ENDPOINT", "minio:9000")
-        self.access_key = access_key or os.getenv("MINIO_ACCESS_KEY", "minioadmin")
-        self.secret_key = secret_key or os.getenv("MINIO_SECRET_KEY", "minioadmin")
-        self.secure = (
-            secure
-            if secure is not None
-            else os.getenv("MINIO_SECURE", "false").lower() == "true"
-        )
+        self.endpoint = endpoint
+        self.access_key = access_key
+        self.secret_key = secret_key
+        self.secure = secure
 
         self.client = Minio(
             self.endpoint,

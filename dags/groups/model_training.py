@@ -1,6 +1,15 @@
 from airflow.sdk import task, task_group
 
+from src.config.settings import (
+    ARTIFACTS_BUCKET,
+    FEATURES_BUCKET,
+    MINIO_ACCESS_KEY,
+    MINIO_ENDPOINT,
+    MINIO_SECRET_KEY,
+    MLFLOW_TRACKING_URI
+)
 from src.storage.minio_client import MinioClient
+from src.utils.logging import log_dataframe
 
 
 @task_group(group_id="model_training")
@@ -12,14 +21,11 @@ def model_training_group():
     - log metrics and model to MLflow
     """
 
-    ARTIFACTS_BUCKET = "mlflow-artifacts"
-    FEATURES_PATH = "s3://reddit-stock-features/features/"
-
-    s3 = MinioClient()
+    s3_client = MinioClient()
 
     @task
     def ensure_bucket():
-        s3.ensure_bucket(ARTIFACTS_BUCKET)
+        s3_client.ensure_bucket(ARTIFACTS_BUCKET)
         print(f"[Training] Bucket ensured: {ARTIFACTS_BUCKET}")
 
     @task
@@ -31,24 +37,24 @@ def model_training_group():
         from sklearn.linear_model import LogisticRegression
         from sklearn.metrics import accuracy_score, f1_score
 
-        os.environ["MLFLOW_S3_ENDPOINT_URL"] = "http://minio:9000"
-        os.environ["AWS_ACCESS_KEY_ID"] = "minioadmin"
-        os.environ["AWS_SECRET_ACCESS_KEY"] = "minioadmin"
+        os.environ["MLFLOW_S3_ENDPOINT_URL"] = MINIO_ENDPOINT
+        os.environ["AWS_ACCESS_KEY_ID"] = MINIO_ACCESS_KEY
+        os.environ["AWS_SECRET_ACCESS_KEY"] = MINIO_SECRET_KEY
         os.environ["MLFLOW_S3_IGNORE_SET_CONTENT_LENGTH"] = "true"
         os.environ["GIT_PYTHON_REFRESH"] = "quiet"
 
-        mlflow.set_tracking_uri("http://mlflow:5000")
+        mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
         mlflow.set_experiment("reddit_stock_classification")
 
         print("[Training] Reading feature data")
         df = pd.read_parquet(
-            FEATURES_PATH,
+            FEATURES_BUCKET,
             engine="pyarrow",
             storage_options={
-                "key": "minioadmin",
-                "secret": "minioadmin",
+                "key": MINIO_ACCESS_KEY,
+                "secret": MINIO_SECRET_KEY,
                 "client_kwargs": {
-                    "endpoint_url": "http://minio:9000"
+                    "endpoint_url": MINIO_ENDPOINT
                 },
             },
         )
@@ -57,6 +63,7 @@ def model_training_group():
             raise ValueError("No features available for training")
 
         print(f"[Training] Loaded {len(df)} rows")
+        log_dataframe(df, name="RedditStockFeatures")
 
         df = df.sort_values(["ticker", "date"])
         df["next_close"] = df.groupby("ticker")["close"].shift(-1)

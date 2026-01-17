@@ -1,4 +1,6 @@
-from airflow.sdk import task, task_group
+from datetime import datetime
+
+from airflow.sdk import dag, task
 from pyspark.sql import SparkSession
 
 from src.config.settings import (
@@ -12,16 +14,15 @@ from src.config.settings import (
 from src.storage.minio_client import MinioClient
 
 
-@task_group(group_id="feature_engineering")
-def feature_engineering_group():
-    """
-    Feature engineering pipeline:
-    - ensure features bucket
-    - read raw Reddit + stock data
-    - compute daily aggregated features
-    - write parquet features to MinIO
-    """
-
+@dag(
+    dag_id="feature_engineering",
+    description="Build daily Reddit + Stock features using Spark",
+    tags=["spark", "features", "minio", "preprocessing"],
+    start_date=datetime(2025, 1, 1),
+    schedule="0 8 * * *",
+    catchup=False,
+)
+def feature_engineering_dag():
     s3_client = MinioClient()
 
     @task
@@ -92,7 +93,11 @@ def feature_engineering_group():
             F.to_date("date"),
         )
 
-        stock_df = stock_df.dropna(subset=["ticker", "date"])
+        stock_df = (
+            stock_df
+            .dropna(subset=["ticker", "date"])
+            .dropDuplicates(["ticker", "date"])
+        )
 
         features_df = (
             stock_df
@@ -112,6 +117,7 @@ def feature_engineering_group():
             })
         )
         
+        features_df = features_df.dropDuplicates(["ticker", "date"])
 
         print("[Features] Writing features to MinIO")
         features_df.show()
@@ -125,3 +131,6 @@ def feature_engineering_group():
         print("[Features] Feature engineering completed successfully")
 
     ensure_bucket() >> build_features()
+
+
+feature_engineering_dag()

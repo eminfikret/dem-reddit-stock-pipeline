@@ -1,4 +1,6 @@
-from airflow.sdk import task, task_group
+from datetime import datetime
+
+from airflow.sdk import dag, task
 
 from src.config.settings import (
     ARTIFACTS_BUCKET,
@@ -13,15 +15,15 @@ from src.storage.minio_client import MinioClient
 from src.utils.logging import log_dataframe
 
 
-@task_group(group_id="model_training")
-def model_training_group():
-    """
-    Model training pipeline:
-    - ensure MLflow artifacts bucket
-    - train classification model
-    - log metrics and model to MLflow
-    """
-
+@dag(
+    dag_id="model_training",
+    description="Train and register Reddit–Stock classification model",
+    tags=["ml", "mlflow", "training", "retraining"],
+    start_date=datetime(2025, 1, 1),
+    schedule="0 9 * * *",
+    catchup=False,
+)
+def model_training_dag():
     s3_client = MinioClient()
 
     @task
@@ -37,6 +39,7 @@ def model_training_group():
         import numpy as np
         from sklearn.linear_model import LogisticRegression
         from sklearn.metrics import accuracy_score, f1_score
+        from mlflow.tracking import MlflowClient
 
         os.environ["MLFLOW_S3_ENDPOINT_URL"] = MLFLOW_S3_ENDPOINT_URL
         os.environ["AWS_ACCESS_KEY_ID"] = MINIO_ACCESS_KEY
@@ -61,7 +64,8 @@ def model_training_group():
         )
 
         if df.empty:
-            raise ValueError("No features available for training")
+            print("[Training] No new features available, skipping retraining")
+            return
 
         print(f"[Training] Loaded {len(df)} rows")
         log_dataframe(df, name="RedditStockFeatures")
@@ -124,6 +128,23 @@ def model_training_group():
                 registered_model_name="reddit_stock_direction_model",
             )
 
+            client = MlflowClient()
+
+            latest_versions = client.get_latest_versions(
+                "reddit_stock_direction_model", stages=["None"]
+            )
+
+            if latest_versions:
+                client.transition_model_version_stage(
+                    name="reddit_stock_direction_model",
+                    version=latest_versions[0].version,
+                    stage="Production",
+                )
+            print("[Training] Model promoted to Production")
+
         print("[Training] Model logged to MLflow")
 
     ensure_bucket() >> train_model()
+
+
+model_training_dag()

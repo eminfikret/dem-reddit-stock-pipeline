@@ -1,3 +1,6 @@
+# TODO: Fix env vars between containers
+# Maybe remove spark container
+
 name: dem-reddit-stock-pipeline
 
 volumes:
@@ -12,35 +15,35 @@ services:
 
   scheduler:
     volumes:
-        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
+        - ./src:/usr/local/airflow/src:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/src
 
   dag-processor:
     volumes:
-        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
+        - ./src:/usr/local/airflow/src:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/src
   
   api-server:
     volumes:
-        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
+        - ./src:/usr/local/airflow/src:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/src
 
   triggerer:
     volumes:
-        - ./reddit_stock:/usr/local/airflow/reddit_stock:z
+        - ./src:/usr/local/airflow/src:z
         - ./data:/usr/local/airflow/data:z
         - ./notebooks:/usr/local/airflow/notebooks:z
     environment:
-      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/reddit_stock
+      PYTHONPATH: /usr/local/airflow:/usr/local/airflow/src
 
   mlflow-db:
     image: docker.io/postgres:12.6
@@ -108,47 +111,27 @@ services:
           adminApi:
             enabled: true
             urls: ["http://redpanda-0:9644"]
-        kafkaConnect:
-          enabled: true
-          clusters:
-            - name: local-connect
-              url: http://kafka-connect:8083
-              tls:
-                enabled: false
     ports:
       - "8085:8080"
     depends_on:
       - redpanda-0
-  
-  
-  # https://docs.redpanda.com/current/deploy/kafka-connect/deploy-kafka-connect/
-  kafka-connect:
-    image: docker.redpanda.com/redpandadata/connectors:latest
-    hostname: kafka-connect
+
+  kafka-init:
+    image: python:3.11-slim
+    container_name: kafka-init
     networks:
       - airflow
-    ports:
-      - "8083:8083"
-    environment:
-      CONNECT_CONFIGURATION: |
-        key.converter=org.apache.kafka.connect.converters.ByteArrayConverter
-        value.converter=org.apache.kafka.connect.converters.ByteArrayConverter
-        key.converter.schema.registry.url=http://redpanda-0:8081
-        value.converter.schema.registry.url=http://redpanda-0:8081
-        group.id=connectors-group
-        offset.storage.topic=_connectors_offsets
-        config.storage.topic=_connectors_configs
-        status.storage.topic=_connectors_status
-        config.storage.replication.factor=-1
-        offset.storage.replication.factor=-1
-        status.storage.replication.factor=-1
-        plugin.discovery=only_scan
-      CONNECT_BOOTSTRAP_SERVERS: redpanda-0:9092
-    volumes:
-      - ./config/kafka-connect/connect-plugins:/opt/kafka/connect-plugins
-      - ./config/kafka-connect/connect-plugins/schemas:/opt/kafka/schemas
     depends_on:
       - redpanda-0
+    volumes:
+      - ./scripts:/scripts
+    working_dir: /scripts
+    command: >
+      sh -c "
+      pip install --no-cache-dir confluent-kafka &&
+      python create_topics.py
+      "
+    restart: "no"
 
   minio:
     image: minio/minio:latest
